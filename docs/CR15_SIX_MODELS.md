@@ -57,3 +57,26 @@ bash scripts/submit_cr15_geo_lr2_long.sh
 ```
 
 从头训练，独占2节点×8卡，base/BF16/global batch16，初始LR=2e-4，目标400轮；不设置100轮或更新次数的中途停止预算。保持原Adam betas、随机种子42、Plateau和early stop60；若触发早停，可能在400轮前结束。默认独立目录 `runs/cr15_geo_base_lr2_2nodes_400_<时间>_<PID>/GeoTransolver/`，日志 `logs/cr15_geo_lr2_long_<jobid>.out/.err`。可用 `CR15_PREPARED` 指定准备数据，用 `CR15_LR2_RUN_ROOT` 指定新实验目录；已有检查点时拒绝覆盖。默认4小时Slurm时限，可追加 `--time=08:00:00` 等调度参数。不会继承旧实验的resume、max-updates、100轮预算或其他模型名称。
+
+## LR=2e-4 延长800轮与 LR=3e-4 从头400轮
+
+```bash
+bash scripts/submit_cr15_geo_lr_next.sh
+# 有多份旧实验或使用过自定义目录时，明确指定已完成的2e-4实验：
+bash scripts/submit_cr15_geo_lr_next.sh --lr2-root runs/cr15_geo_base_lr2_2nodes_400_<原时间及PID>
+# 仅预览，不创建目录或提交作业：
+bash scripts/submit_cr15_geo_lr_next.sh --lr2-root runs/<原2e-4目录> --dry-run
+```
+
+默认自动查找唯一一份已完成400轮、world_size16、batch16且配置匹配的 `runs/cr15_geo_base_lr2_2nodes_400_*`。提交入口仅用Python标准库，不在登录节点导入Torch。预检只读取实验元数据，不扫描原始MAP或重新登记数据；检查点张量由训练入口加载时校验。
+
+同时提交两个无依赖作业，每个独占2节点×8卡，资源充足时并行（合计4节点32卡），否则由Slurm排队：
+
+- `lr2_800`：复制 last.pt、best.pt 和必要元数据到新目录，从第401轮续训至总计800轮。恢复模型、Adam、Plateau、累计历史及16个rank的随机状态，不把学习率重新设置回初始值。保留原400轮结果，不复制庞大的预测文件或旧report.json。
+- `lr3_400`：全新初始化，初始LR=3e-4，从头400轮，不加warmup。
+
+两组均base/BF16、全局batch16、seed42、原betas和梯度裁剪；Plateau patience20/threshold.001/cooldown5/minLR1e-6和early stop60保持不变，因此目标轮数前仍可能早停。epoch-budget与max-updates停训预算关闭。
+
+默认输出父目录 `runs/cr15_geo_lr_next_<时间>_<PID>/`，两组子目录分别为 `lr2_800/GeoTransolver/`、`lr3_400/GeoTransolver/`。父目录的submissions.json记录作业ID及参数，续训目录的resume_origin.json记录来源与复制文件哈希。日志在 `logs/cr15_geo_lr2_800_<jobid>.out/.err` 和 `logs/cr15_geo_lr3_400_<jobid>.out/.err`。
+
+支持 `--output` 指定全新父目录、`--only lr2` / `--only lr3` 只提交一组、`--partition` / `--account` / `--time-limit`。默认每个作业4小时；不修改原400轮实验。后续优先基于验证曲线选择方案，测试集仅用于最终汇报。

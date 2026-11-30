@@ -68,6 +68,21 @@ class CR15TrainingTests(unittest.TestCase):
             torch.testing.assert_close(state['exp_avg'],second['optimizer_state_dict']['state'][key]['exp_avg'],rtol=2e-3,atol=2e-7)
         for key,value in first['state_dict'].items():torch.testing.assert_close(value,second['state_dict'][key],rtol=2e-3,atol=3e-6)
 
+    def test_extend_completed_training_matches_uninterrupted(self):
+        full=self.root/'three';extension=self.root/'extension'
+        self.run_mode(full,['--epochs','3'])
+        self.run_mode(extension)
+        self.assertEqual(json.loads((extension/'GeoTransolver/status.json').read_text())['state'],'complete')
+        self.run_mode(extension,['--resume','--epochs','3'])
+        a=torch.load(full/'GeoTransolver/last.pt',map_location='cpu',weights_only=False)
+        b=torch.load(extension/'GeoTransolver/last.pt',map_location='cpu',weights_only=False)
+        self.assertEqual(a['history'],b['history'])
+        self.assertEqual(a['global_step'],b['global_step'])
+        for key,value in a['state_dict'].items():torch.testing.assert_close(value,b['state_dict'][key],rtol=0,atol=0)
+        for key,value in a['optimizer_state_dict']['state'].items():
+            for name,tensor in value.items():torch.testing.assert_close(tensor,b['optimizer_state_dict']['state'][key][name],rtol=0,atol=0)
+        self.assertEqual(a['scheduler_state_dict'],b['scheduler_state_dict'])
+
     def test_exact_resume_and_five_field_final_metrics(self):
         full=self.root/'full';resume=self.root/'resume'
         self.run_mode(full)
