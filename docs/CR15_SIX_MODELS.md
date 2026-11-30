@@ -80,3 +80,13 @@ bash scripts/submit_cr15_geo_lr_next.sh --lr2-root runs/<原2e-4目录> --dry-ru
 默认输出父目录 `runs/cr15_geo_lr_next_<时间>_<PID>/`，两组子目录分别为 `lr2_800/GeoTransolver/`、`lr3_400/GeoTransolver/`。父目录的submissions.json记录作业ID及参数，续训目录的resume_origin.json记录来源与复制文件哈希。日志在 `logs/cr15_geo_lr2_800_<jobid>.out/.err` 和 `logs/cr15_geo_lr3_400_<jobid>.out/.err`。
 
 支持 `--output` 指定全新父目录、`--only lr2` / `--only lr3` 只提交一组、`--partition` / `--account` / `--time-limit`。默认每个作业4小时；不修改原400轮实验。后续优先基于验证曲线选择方案，测试集仅用于最终汇报。
+
+## 初始LR=1e-3，原Plateau，800轮从头对照
+
+```bash
+bash scripts/submit_cr15_geo_lr1e3_800.sh
+```
+
+从头初始化base模型，BF16，全局batch16，独占2节点×8卡。仅初始LR提高至1e-3，目标800轮；无warmup、无余弦退火。Adam betas=(.9,.999)、梯度裁剪1.0、seed42及原Plateau（patience20、factor.5、relative threshold.001、cooldown5、minLR1e-6）保持不变，保留early stop60。非有限损失沿用训练器现有失败检查，不会静默继续。
+
+默认时限8小时，输出独立目录 `runs/cr15_geo_base_lr1e3_2nodes_800_<时间>_<PID>/GeoTransolver/`，日志 `logs/cr15_geo_lr1e3_800_<jobid>.out/.err`。沿用 `CR15_PREPARED`，可用 `CR15_LR1E3_RUN_ROOT` 指定全新目录；拒绝覆盖已有检查点。提交入口不导入Torch，不继承短训练预算或resume设置。
