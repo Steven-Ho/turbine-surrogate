@@ -131,3 +131,44 @@ bash scripts/submit_cr15_evaluate.sh --run-root runs/<实验目录>/GeoTransolve
 只下载 ZIP 即可分析，无需下载庞大训练目录。日志在 `logs/cr15_evaluate_<jobid>.out/.err`，结尾打印完整输出和ZIP路径。
 
 可选参数：`--cases 5`、`--slice-axis x`、`--slice-fractions .2 .5 .8`、`--slice-width .01`、`--splits test --plot-split test`。若目录已迁移，使用 `--prepared /新准备目录` 定位真值缓存，预测默认从当前训练目录的predictions自动恢复；也支持重复 `--path-map OLD=NEW`。输出目录和ZIP已存在时拒绝覆盖。
+
+## 已有预测的分区评价（不训练）
+
+```bash
+bash scripts/submit_cr15_partition_evaluate.sh
+# 多份已完成实验时明确指定：
+bash scripts/submit_cr15_partition_evaluate.sh --run-root runs/<原训练目录>
+# 可明确结果目录并只评价测试集：
+bash scripts/submit_cr15_partition_evaluate.sh --run-root runs/<原训练目录> \
+ --splits test --output runs/cr15_lr1e3_partition_eval
+```
+
+单节点4 CPU、16 GiB、2小时，不申请GPU。默认自动定位唯一一份已完成的LR1e-3/800轮实验，复用report.json、完整predictions和准备缓存；仅处理报告中已有validation/test/baseline的算例，不读取训练集、不重做MAP审计、不生成训练输入、不修改真值或预测，也不实施壁面清零。
+
+分区互斥且覆盖全部输出点：
+
+- `cell_center`：三方向均为块内部索引；配对网格已验证此布局对应单元中心。
+- `face_flag3_candidate_wall`：只有一个方向在块边界，且原网格标志存在并为3。继续称壁面候选，等待原生BC/全数据核验；不将棱角flag3混入。
+- `other_flagged_face`：其他有标志的面内部点；不自行解释进出口、周期或接口。
+- `unknown_face`：没有标志的面内部点，绝不使用真值速度猜测类别。
+- `edge_corner_output`：两或三方向处于块边界的棱角输出，单列统计。
+- `all_points`：保留全部原输出点的历史评价口径。
+
+分类只使用块尺寸、偏移、原始点ID、原网格标志和presence mask。真值零速度仅用于诊断计数，不决定掩码；网格与预测原始点ID必须对齐。支持完整原始ID的存储行重排，分区统计必须精确加总还原全部点，并与原report的逐例/全局RMSE、MAE核对。
+
+每区分别输出五场RMSE/MAE/R²、逐算例平均与全点合并相对L2、各场平方误差占全输出点的比例、速度矢量相对L2、速度误差模长RMS及其平方误差贡献。速度误差RMS定义为sqrt(sum(du²+dv²+dw²)/N)，不是三分量平均RMSE。零参考范数的壁面相对L2为null/undefined，改看绝对误差；空区和未定义案例数量明确记录。
+
+默认输出 `<训练目录>/GeoTransolver/cr15_partition_evaluation_<时间>/` 和同名ZIP，包含：
+
+- `index.html`：分区五场及速度矢量指标，误差预算图。
+- `region_field_metrics.csv`：区域五场汇总。
+- `region_velocity_metrics.csv`：速度误差、平方误差份额和真值零速度计数。
+- `case_region_metrics.csv`：逐算例/区域/场指标。
+- `error_budget.png/.pdf`：区域点数份额与速度误差份额、五场误差份额。
+- `summary.json`、`original_report.json`：全部统计、定义和原始报告。
+
+ZIP不包含原始缓存、完整预测或检查点，可直接下载分析。日志 `logs/cr15_partition_evaluate_<jobid>.out/.err` 的结尾打印完整输出路径。
+
+目录迁移时可用 `--prepared /新准备目录`、重复 `--path-map OLD=NEW`，预测优先从当前训练目录恢复相对位置。缺少block_shapes/block_offsets/grid_integer_flags/grid_flags_present时不会从真值补造标签，应先确认准备缓存格式。
+
+注意：内部点指标与原全点指标评价范围不同，不应把排除边界后的误差下降宣称为模型改善；误差贡献也不是重新训练收益的保证。本报告按点计权，未按单元体积/边界面积加权；保留接口副本，棱角输出不擅自认定为无效点。
