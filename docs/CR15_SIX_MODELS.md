@@ -90,3 +90,44 @@ bash scripts/submit_cr15_geo_lr1e3_800.sh
 从头初始化base模型，BF16，全局batch16，独占2节点×8卡。仅初始LR提高至1e-3，目标800轮；无warmup、无余弦退火。Adam betas=(.9,.999)、梯度裁剪1.0、seed42及原Plateau（patience20、factor.5、relative threshold.001、cooldown5、minLR1e-6）保持不变，保留early stop60。非有限损失沿用训练器现有失败检查，不会静默继续。
 
 默认时限8小时，输出独立目录 `runs/cr15_geo_base_lr1e3_2nodes_800_<时间>_<PID>/GeoTransolver/`，日志 `logs/cr15_geo_lr1e3_800_<jobid>.out/.err`。沿用 `CR15_PREPARED`，可用 `CR15_LR1E3_RUN_ROOT` 指定全新目录；拒绝覆盖已有检查点。提交入口不导入Torch，不继承短训练预算或resume设置。
+
+## 全节点相对L2与五场误差云图（CPU）
+
+```bash
+bash scripts/submit_cr15_evaluate.sh
+# 如有多份完成的1e-3实验，明确指定原训练目录：
+bash scripts/submit_cr15_evaluate.sh \
+  --run-root runs/cr15_geo_base_lr1e3_2nodes_800_<原时间及PID>
+# 也接受直接指向 GeoTransolver 子目录；可以自定固定输出位置：
+bash scripts/submit_cr15_evaluate.sh --run-root runs/<实验目录>/GeoTransolver \
+  --output runs/cr15_best_evaluation
+```
+
+单节点4 CPU、16 GiB主存、2小时时限，不申请GPU，作业内强制CPU。需要完整训练目录中的 report.json、history.json（可选）和原 predictions 文件，以及 `runs/cr15_prepared_v1` 中原始准备缓存。无需 best.pt、Torch、VTK、原始MAP数据或重训练。提交时移除可能遗留的GPU资源申请环境变量。
+
+默认只自动发现唯一的 `runs/cr15_geo_base_lr1e3_2nodes_800_*/GeoTransolver/report.json`；任何其他模型/实验可显式传 --run-root，只要是完成的CR15五场训练结果。
+
+默认对 validation/test/baseline 全部保存算例逐例处理，精确计算：
+
+- 五场 RMSE、MAE、R²；与原report的全节点/逐算例RMSE及全节点MAE交叉核对。
+- 每算例 Relative L2 = sqrt(sum((prediction-truth)^2)/sum(truth^2))，再对算例等权平均；与Rotor37官方常用 mean-case 口径一致。
+- Pooled Relative L2：先合并全部算例的平方误差、真值平方和，再开方。不要与 mean-case 混淆。
+- 速度矢量相对L2：合并u/v/w三分量的平方和，保留方向误差；不是速度模长相对误差。
+- 真值范数为0时相对误差记null/undefined并记录数量，不用epsilon伪造百分比；JSON的relative_l2为小数，CSV/HTML为百分数。未计算容易受零速度影响的逐点MAPE。
+
+只有本次评价所必需的原节点ID、字段、形状、有限值和结果一致性检查；不重做原始数据审计、全量文件指纹或缓存登记。统计内存按单个算例及65536节点分块有界，不堆叠整个数据集。
+
+默认依据全域归一化RMSE选最好/中间/最差3个测试算例，画z方向相对位置.25/.5/.75的薄层节点云图（每层最多15000点）；每个算例/层输出五场真值、预测、带符号误差，并补充抽样parity图。使用原始节点scatter，不在叶片孔洞中插值；薄层是几何范围，不是精确网格切面。真值和预测共用颜色范围，极端值可能饱和，具体约定在HTML中说明。指标始终使用全部节点，不使用绘图子集。默认45张五场三联图+9张parity图。
+
+输出默认在训练 `GeoTransolver/cr15_evaluation_<时间>/`，并生成同名 `.zip`：
+
+- `index.html`：指标表、训练曲线和全部云图，可离线打开。
+- `field_metrics.csv`：分集合、分场全域RMSE/MAE/R²及两种相对L2百分比。
+- `case_metrics.csv`：逐算例、逐场指标，便于查找各场最差算例。
+- `velocity_vector_metrics.csv`：速度矢量两种相对L2百分比。
+- `summary.json`、`original_report.json`：定义、所有算例指标、绘图元数据和原报告。
+- `case_*_slice_*/`：五场三联图、parity图以及有限节点的紧凑NPZ；不复制完整预测或准备数据。
+
+只下载 ZIP 即可分析，无需下载庞大训练目录。日志在 `logs/cr15_evaluate_<jobid>.out/.err`，结尾打印完整输出和ZIP路径。
+
+可选参数：`--cases 5`、`--slice-axis x`、`--slice-fractions .2 .5 .8`、`--slice-width .01`、`--splits test --plot-split test`。若目录已迁移，使用 `--prepared /新准备目录` 定位真值缓存，预测默认从当前训练目录的predictions自动恢复；也支持重复 `--path-map OLD=NEW`。输出目录和ZIP已存在时拒绝覆盖。
