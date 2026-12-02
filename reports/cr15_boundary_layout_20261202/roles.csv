@@ -1,0 +1,6 @@
+sample,role,nodes,exact_zero_velocity_nodes
+CR15W_0001,cell_center,361984,0
+CR15W_0001,face_flag3_candidate_wall,22056,22056
+CR15W_0001,other_flagged_face,33880,0
+CR15W_0001,unknown_face,0,0
+CR15W_0001,edge_corner_output,2464,0

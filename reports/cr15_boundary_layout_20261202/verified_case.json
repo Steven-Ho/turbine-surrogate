@@ -1,0 +1,421 @@
+{
+  "role_definitions": {
+    "cell_center": "All three output indices strictly interior; cell centering is confirmed only if paired geometry errors are small.",
+    "face_flag3_candidate_wall": "Exactly one block-boundary index and grid flag=3; candidate static no-slip face. No target values used to build this role.",
+    "other_flagged_face": "Exactly one boundary index, known flag other than3; may include inlet/outlet/interfaces/periodic boundaries, not distinguished.",
+    "unknown_face": "Face interior with no integer flag available; never infer wall from zero target velocity.",
+    "edge_corner_output": "Two or three boundary indices; not part of the standard cell-center or face-center sets. Requires solver specification before use/filtering."
+  },
+  "totals": {
+    "cell_center": {
+      "nodes": 361984,
+      "exact_zero_velocity_nodes": 0
+    },
+    "face_flag3_candidate_wall": {
+      "nodes": 22056,
+      "exact_zero_velocity_nodes": 22056
+    },
+    "other_flagged_face": {
+      "nodes": 33880,
+      "exact_zero_velocity_nodes": 0
+    },
+    "unknown_face": {
+      "nodes": 0,
+      "exact_zero_velocity_nodes": 0
+    },
+    "edge_corner_output": {
+      "nodes": 2464,
+      "exact_zero_velocity_nodes": 0
+    }
+  },
+  "cases": [
+    {
+      "sample": "CR15W_0001",
+      "role": "cell_center",
+      "nodes": 361984,
+      "exact_zero_velocity_nodes": 0
+    },
+    {
+      "sample": "CR15W_0001",
+      "role": "face_flag3_candidate_wall",
+      "nodes": 22056,
+      "exact_zero_velocity_nodes": 22056
+    },
+    {
+      "sample": "CR15W_0001",
+      "role": "other_flagged_face",
+      "nodes": 33880,
+      "exact_zero_velocity_nodes": 0
+    },
+    {
+      "sample": "CR15W_0001",
+      "role": "unknown_face",
+      "nodes": 0,
+      "exact_zero_velocity_nodes": 0
+    },
+    {
+      "sample": "CR15W_0001",
+      "role": "edge_corner_output",
+      "nodes": 2464,
+      "exact_zero_velocity_nodes": 0
+    }
+  ],
+  "blocks": [
+    {
+      "sample": "CR15W_0001",
+      "block": 1,
+      "role": "cell_center",
+      "nodes": 209944,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 209944
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 1,
+      "role": "face_flag3_candidate_wall",
+      "nodes": 16626,
+      "exact_zero_velocity_nodes": 16626,
+      "flags": {
+        "3": 16626
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 1,
+      "role": "other_flagged_face",
+      "nodes": 11704,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 11704
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 1,
+      "role": "edge_corner_output",
+      "nodes": 976,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 112,
+        "3": 864
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 2,
+      "role": "cell_center",
+      "nodes": 49504,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 49504
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 2,
+      "role": "face_flag3_candidate_wall",
+      "nodes": 1768,
+      "exact_zero_velocity_nodes": 1768,
+      "flags": {
+        "3": 1768
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 2,
+      "role": "other_flagged_face",
+      "nodes": 7728,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 7728
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 2,
+      "role": "edge_corner_output",
+      "nodes": 508,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 224,
+        "3": 284
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 3,
+      "role": "cell_center",
+      "nodes": 22960,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 22960
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 3,
+      "role": "face_flag3_candidate_wall",
+      "nodes": 820,
+      "exact_zero_velocity_nodes": 820,
+      "flags": {
+        "3": 820
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 3,
+      "role": "other_flagged_face",
+      "nodes": 5712,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 5712
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 3,
+      "role": "edge_corner_output",
+      "nodes": 436,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 224,
+        "3": 212
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 4,
+      "role": "cell_center",
+      "nodes": 79576,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 79576
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 4,
+      "role": "face_flag3_candidate_wall",
+      "nodes": 2842,
+      "exact_zero_velocity_nodes": 2842,
+      "flags": {
+        "3": 2842
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 4,
+      "role": "other_flagged_face",
+      "nodes": 8736,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 8736
+      }
+    },
+    {
+      "sample": "CR15W_0001",
+      "block": 4,
+      "role": "edge_corner_output",
+      "nodes": 544,
+      "exact_zero_velocity_nodes": 0,
+      "flags": {
+        "0": 224,
+        "3": 320
+      }
+    }
+  ],
+  "geometry_comparison": [
+    {
+      "block": 1,
+      "input_vertex_shape": [
+        164,
+        24,
+        57
+      ],
+      "output_shape": [
+        165,
+        25,
+        58
+      ],
+      "cell_center_max_coordinate_error_m": 2.220446049250313e-16,
+      "faces": [
+        {
+          "axis": "i",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "i",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "input_vertex_shape": [
+        18,
+        53,
+        57
+      ],
+      "output_shape": [
+        19,
+        54,
+        58
+      ],
+      "cell_center_max_coordinate_error_m": 1.6653345369377348e-16,
+      "faces": [
+        {
+          "axis": "i",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "i",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "input_vertex_shape": [
+        42,
+        11,
+        57
+      ],
+      "output_shape": [
+        43,
+        12,
+        58
+      ],
+      "cell_center_max_coordinate_error_m": 1.6653345369377348e-16,
+      "faces": [
+        {
+          "axis": "i",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "i",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        }
+      ]
+    },
+    {
+      "block": 4,
+      "input_vertex_shape": [
+        30,
+        50,
+        57
+      ],
+      "output_shape": [
+        31,
+        51,
+        58
+      ],
+      "cell_center_max_coordinate_error_m": 2.220446049250313e-16,
+      "faces": [
+        {
+          "axis": "i",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "i",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "j",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "min",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        },
+        {
+          "axis": "k",
+          "side": "max",
+          "max_coordinate_error_m": 1.1102230246251565e-16
+        }
+      ]
+    }
+  ],
+  "paired_centers_match": true,
+  "limitations": [
+    "Native solver boundary specification not available locally; flag3 interpretation is observational and must be checked across dataset.",
+    "Coordinate matching verifies cell/face centering, not the semantics of every solver boundary.",
+    "No dataset, masks, training inputs, predictions or checkpoints are modified. Prepared mode performs a one-time requested role analysis, not a training-time integrity scan."
+  ]
+}
