@@ -45,7 +45,9 @@ def load_prepared(folder):
 
 
 class CR15Normalizer:
-    def __init__(self, prepared):
+    def __init__(self, prepared, point_types=False):
+        self._prepared=prepared
+        if point_types:self.point_types=True
         stats=prepared['statistics'];contract=prepared['contract']
         self.origin=np.asarray(stats['coordinate_minimum'],dtype='float32')
         self.length=max(float(np.max(np.asarray(stats['coordinate_maximum'])-self.origin)),1e-8)
@@ -61,8 +63,19 @@ class CR15Normalizer:
         if conditions.shape!=(6,) or not np.array_equal(conditions,self.boundaries):
             raise ValueError('Cached conditions differ from the declared fixed-boundary dataset')
         xyz=(sample['coordinates']-self.origin)/self.length
-        features=np.column_stack([xyz,np.broadcast_to(conditions/self.boundary_scale,(len(xyz),6))]).astype('float32')
+        parts=[xyz]
+        if getattr(self,'point_types',False):parts.append(np.eye(5,dtype='float32')[self.roles(sample['source'])])
+        features=np.column_stack(parts+[np.broadcast_to(conditions/self.boundary_scale,(len(xyz),6))]).astype('float32')
         return Data(x=torch.as_tensor(features,device=device))
+
+    def roles(self,path):
+        return self.role_cache().get(path)
+
+    def role_cache(self):
+        if not hasattr(self,'_role_cache'):
+            from .cr15_objective import PointRoleCache
+            self._role_cache=PointRoleCache(self._prepared)
+        return self._role_cache
 
     def target(self,sample,device):
         return torch.as_tensor((sample['targets']-self.mean)/self.scale,device=device)
@@ -71,7 +84,7 @@ class CR15Normalizer:
         return value.detach().float().cpu().numpy()*self.scale+self.mean
 
     def state(self):
-        return {key:value.tolist() if isinstance(value,np.ndarray) else value for key,value in vars(self).items()}
+        return {key:value.tolist() if isinstance(value,np.ndarray) else value for key,value in vars(self).items() if not key.startswith('_')}
 
 
 class CR15Store:
@@ -88,9 +101,9 @@ class CR15Store:
 
 
 class CR15GeoTransolver(nn.Module):
-    def __init__(self,scale='base',amp='bf16',chunk=32768,offload=False):
+    def __init__(self,scale='base',amp='bf16',chunk=32768,offload=False,point_types=False):
         super().__init__()
-        self.net=GeoTransolver({'model':{'scale':scale,'geotransolver_backend':'portable_torch','global_dim':6}},9,5)
+        self.net=GeoTransolver({'model':{'scale':scale,'geotransolver_backend':'portable_torch','global_dim':6}},14 if point_types else 9,5)
         self.net.activation_offload=offload;self.amp=amp
         for module in self.net.model.modules():module.node_chunk_size=chunk
     def forward(self,inputs):

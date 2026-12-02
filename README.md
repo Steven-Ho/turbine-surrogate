@@ -270,3 +270,7 @@ bash scripts/submit_cr15_2nodes_long.sh --run-root runs/cr15_geo_base_2nodes_1ep
 恢复原last.pt中的模型、Adam、调度器、RNG及未完成epoch位置；已完成1轮则剩余最多399轮，总训练目标400轮（最多5200次更新），原早停60保留。禁用epoch_budget/max_updates短训限制，结束后冻结最佳验证检查点并执行五场验证/测试/独立baseline评估及预测导出。结果仍在原目录，日志logs/cr15_2n_long_<job>.out/.err。
 
 独占2节点×8卡，每节点32CPU、64G主存，默认24小时墙钟（CR15_TIME_LIMIT或命令尾--time可覆盖），提前15分钟USR1安全保存。超时安全中断后可对同一目录重复提交续训；如果400轮已训练完而最终评估中断，入口也允许恢复后仅完成评估。原slurm_cr15_train.sh在计算节点继续做完整checkpoint/cache一致性检查。CPU模拟提交已覆盖拓扑、原配置、预算清除和拒绝误用单卡实验，真正的集群提交由上述命令发起。
+
+### CR15 点类型与分区损失对照
+
+`bash scripts/submit_cr15_geo_regions.sh` 提交三组从头训练：点类型输入、分区损失、速度场加权。每组独占2节点16卡，保留原验证指标用于选优；复用 prepared 和几何缓存。配置、日志、缓存及续训说明见 [CR15_REGION_TRAINING.md](docs/CR15_REGION_TRAINING.md)。

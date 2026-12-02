@@ -19,6 +19,7 @@ import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 from .cr15 import FIELDS,UNITS,CR15Normalizer,CR15Store
 from .cr15_models import make_model,model_input
+from .cr15_objective import RegionObjective,region_sse,ROLES
 from .fann_ddp import local_rng,restore_local_rng
 from .fann_logging import print
 from .fann_training import atomic_json,RunLockedError
@@ -42,10 +43,11 @@ def synchronize(device):
     if device.type=='cuda':torch.cuda.synchronize(device)
 
 
-def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False):
+def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False,objective=None):
     rank,world=topology();store=CR15Store(prepared['paths'][split]);channels=len(FIELDS)
     if not len(store):return None
     model.eval();totals=np.zeros(channels*4+3,dtype='float64');rows=[]
+    region_totals=np.zeros((5,5));region_counts=np.zeros(5)
     with torch.inference_mode():
         for start in range(0,len(store),world):
             if stop():return None
@@ -53,7 +55,12 @@ def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False):
             if index<len(store):
                 sample=store[index];prediction=model(model_input(model,norm,sample,device))
                 if prediction.shape!=sample['targets'].shape or not torch.isfinite(prediction).all():raise ValueError('Invalid prediction')
-                normalized_sse=float((prediction-norm.target(sample,device)).double().square().sum())
+                target=norm.target(sample,device)
+                normalized_sse=float((prediction-target).double().square().sum())
+                if objective is not None:
+                    roles=torch.as_tensor(norm.roles(sample['source']).astype('int64'),device=device)
+                    region_totals+=region_sse(prediction.double(),target.double(),roles).cpu().numpy()
+                    region_counts+=np.bincount(roles.cpu().numpy(),minlength=5)
                 physical=norm.decode(prediction);truth=sample['targets'];n=len(truth)
                 # Bounded float64 temporaries; no all-case stacking.
                 sse=np.zeros(channels);absolute=np.zeros(channels);total=np.zeros(channels);square=np.zeros(channels)
@@ -74,10 +81,14 @@ def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False):
     sse,absolute,total,square=np.split(values[:channels*4],4);normalized_sse,count,cases=values[-3:]
     denominator=square-total**2/count
     all_rows=[r for packet in gather(rows) for r in packet]
-    return dict(fields=FIELDS,units=UNITS,nodes=int(count),cases=int(cases),
+    result=dict(fields=FIELDS,units=UNITS,nodes=int(count),cases=int(cases),
         normalized_mse=float(normalized_sse/(count*channels)),rmse=np.sqrt(sse/count).tolist(),
         mae=(absolute/count).tolist(),r2=[float(1-a/b) if b>0 else None for a,b in zip(sse,denominator)],
         samples=sorted(all_rows,key=lambda row:row['source']))
+    if objective is not None:
+        packed=reduce_sum(torch.tensor(np.r_[region_totals.ravel(),region_counts],device=device)).cpu().numpy()
+        result['training_objective']=objective.summary(packed[:25].reshape(5,5),packed[25:])
+    return result
 
 
 def train(prepared,config,folder,device,resume=False,epoch_budget=0,max_updates=None,stop_file=None):
@@ -110,11 +121,13 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             if key not in ['epochs','threads'] and saved['config'].get(key)!=value:
                 raise ValueError('Resume configuration changed: '+key)
         if saved['completed_epochs']>config['epochs']:raise ValueError('Target epochs precede checkpoint')
-    norm=CR15Normalizer(prepared)
+    norm=CR15Normalizer(prepared,config.get('point_types',False))
+    enhanced=any(key in config for key in ['point_types','loss_mode','field_weights'])
+    objective=RegionObjective(config) if enhanced else None
     if saved and saved['normalization']!=norm.state():raise ValueError('Train-only normalization differs')
     if rank==0:atomic_json(dict(config=config,cache_identity=prepared['identity'],prepared_root=prepared['root'],
         normalization=norm.state(),fields=FIELDS,units=UNITS,world_size=world,
-        input_names=['x','y','z']+prepared['contract']['boundary_names']),folder/'configuration.json')
+        input_names=['x','y','z']+(['role_'+name for name in ROLES] if config.get('point_types',False) else [])+prepared['contract']['boundary_names']),folder/'configuration.json')
     set_global_seed(config['seed'])
     model=make_model(prepared,config,saved).to(device)
     if saved:model.load_state_dict(saved['state_dict'],strict=True)
@@ -124,12 +137,16 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         patience=config['lr_patience'],threshold=config['lr_threshold'],threshold_mode='rel',
         cooldown=config['lr_cooldown'],min_lr=config['min_lr'])
     epoch=position=step=bad=0;best=math.inf;history=[];pending_sum=0.;pending_elements=0;elapsed=0.
+    pending_region_sse=np.zeros((5,5));pending_region_counts=np.zeros(5)
     set_global_seed(config['seed']+rank)
     if saved:
         optimizer.load_state_dict(saved['optimizer_state_dict']);scheduler.load_state_dict(saved['scheduler_state_dict'])
         epoch=saved['completed_epochs'];position=saved['position'];step=saved['global_step']
         bad=saved['early_stopping_counter'];best=saved['best_score'];history=saved['history']
         pending_sum=saved['pending_sum'];pending_elements=saved['pending_elements'];elapsed=saved['training_seconds']
+        if objective is not None:
+            pending_region_sse=np.asarray(saved['objective_state']['sse'],dtype=float)
+            pending_region_counts=np.asarray(saved['objective_state']['counts'],dtype=float)
         if saved['world_size']==world:restore_local_rng(saved['rng_states'][rank],device)
         elif rank==0:print('CR15 resume: GPU count changed; global case batch retained, exact numerical trajectory not guaranteed',flush=True)
     if epoch and not best_path.is_file():raise ValueError('Missing best validation checkpoint')
@@ -160,6 +177,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 state_dict=model.state_dict(),optimizer_state_dict=optimizer.state_dict(),scheduler_state_dict=scheduler.state_dict(),
                 completed_epochs=epoch,position=position,global_step=step,best_score=best,early_stopping_counter=bad,
                 pending_sum=pending_sum,pending_elements=pending_elements,history=history,
+                objective_state=dict(sse=pending_region_sse.tolist(),counts=pending_region_counts.tolist()) if objective else None,
                 training_seconds=elapsed+time.perf_counter()-started,rng_states=states,world_size=world),path)
         barrier()
     def interrupted(reason):
@@ -169,9 +187,11 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         return dict(state='interrupted',stop_reason=reason,global_step=step)
     try:
         if rank==0:
-            print(f'CR15 {name} scale={config["scale"]} fields=5 global_conditions=6 world_size={world} global_batch<={config["batch_cases"]} full cases; gradient accumulation, node-weighted loss; amp={config["amp"]}',flush=True)
+            print(f'CR15 {name} scale={config["scale"]} fields=5 global_conditions=6 world_size={world} global_batch<={config["batch_cases"]} full cases; gradient accumulation, {"regional weighted loss" if objective is not None and objective.mode=="regional" else "node-weighted loss"}; amp={config["amp"]}',flush=True)
             print(f'CR15 cache reused: train={len(stores["train"])} valid={len(stores["valid"])} test={len(stores["test"])} baseline={len(stores["baseline"])}; train-only statistics; no raw-file scan',flush=True)
             print(f'Adam lr={optimizer.param_groups[0]["lr"]} betas={optimizer.param_groups[0]["betas"]}; LR patience={config["lr_patience"]} threshold={config["lr_threshold"]}',flush=True)
+        if rank==0 and objective is not None:
+            print(f'CR15 role inputs={config.get("point_types",False)}; loss_mode={objective.mode}; region_weights={objective.regions.tolist()}; field_weights={objective.fields.tolist()}; selection remains unweighted validation normalized MSE',flush=True)
         status('training');save(last)
         while epoch<config['epochs'] and bad<config['patience']:
             order=(sorted(range(len(stores['train'])),key=lambda i:(-prepared['nodes']['train'][i],i)) if config['largest_first'] else
@@ -186,6 +206,13 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 elements=sum(prepared['nodes']['train'][i]*len(FIELDS) for i in selected)
                 total_squared=torch.zeros((),device=device,dtype=torch.float64)
                 micros=math.ceil(len(selected)/world)
+                if objective is not None:
+                    counts=np.zeros(5,dtype=np.int64)
+                    for index in selected[rank::world]:counts+=norm.role_cache().counts(prepared['paths']['train'][index])
+                    batch_counts=reduce_sum(torch.as_tensor(counts,device=device))
+                    if int(batch_counts.sum())*5!=elements:raise ValueError('Global region counts differ from actual selected cases')
+                    coefficients=objective.coefficients(batch_counts)
+                    batch_sse=torch.zeros((5,5),device=device,dtype=torch.float64)
                 for micro in range(micros):
                     slot=micro*world+rank
                     context=ddp.no_sync() if ddp is not None and micro<micros-1 else nullcontext()
@@ -195,14 +222,23 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                             prediction=(ddp or model)(model_input(model,norm,sample,device))
                             target=norm.target(sample,device)
                             squared=(prediction-target).square().sum()
+                            if objective is not None:
+                                roles=torch.as_tensor(norm.roles(sample['source']).astype('int64'),device=device)
+                                local_sse=region_sse(prediction,target,roles)
                         else:
                             dummy=stores['train'][order[0]]
                             prediction=(ddp or model)(model_input(model,norm,dummy,device))
                             squared=prediction.sum()*0.
+                            if objective is not None:local_sse=prediction.new_zeros((5,5))+squared
                         # DDP divides gradients by world; undo that once, including tail batches.
-                        (squared*(world/elements)).backward()
+                        if objective is None:(squared*(world/elements)).backward()
+                        else:((local_sse*coefficients).sum()*world).backward()
+                        if objective is not None:batch_sse+=local_sse.detach().double()
                         total_squared+=squared.detach().double()
                 reduce_sum(total_squared)
+                if objective is not None:
+                    reduce_sum(batch_sse)
+                    pending_region_sse+=batch_sse.cpu().numpy();pending_region_counts+=batch_counts.cpu().numpy()
                 if not torch.isfinite(total_squared):raise ValueError('Nonfinite training loss')
                 torch.nn.utils.clip_grad_norm_(model.parameters(),config['grad_clip'],error_if_nonfinite=True)
                 optimizer.step();synchronize(device)
@@ -210,9 +246,11 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 pending_sum+=float(total_squared);pending_elements+=elements
                 if rank==0 and (step%config['log_every']==0 or position==len(order)):
                     print(f'CR15 {name} epoch={epoch+1}/{config["epochs"]} batch={math.ceil(position/config["batch_cases"])}/{math.ceil(len(order)/config["batch_cases"])} step={step} cases={position}/{len(order)} batch_cases={len(selected)} loss={float(total_squared)/elements:.7g} lr={optimizer.param_groups[0]["lr"]:.4g} rank0_seconds={time.perf_counter()-batch_started:.3f} peak_GiB={capacity()["gpu_peak_GiB"]:.3f}',flush=True)
+                if rank==0 and objective is not None and (step%config['log_every']==0 or position==len(order)):
+                    print(f'CR15 objective step={step} weighted_loss={float((batch_sse*coefficients).sum()):.7g} region_nodes={batch_counts.tolist()}',flush=True)
                 if updates%config['checkpoint_every']==0:save(last);status('training')
             if max_updates is not None and updates>=max_updates:return interrupted('update_budget')
-            valid=evaluate(model,norm,prepared,'valid',device,stop=wants_stop)
+            valid=evaluate(model,norm,prepared,'valid',device,stop=wants_stop,objective=objective)
             if valid is None:return interrupted('signal_or_stop_file')
             value=valid['normalized_mse'];scheduler.step(value);epoch+=1;position=0
             improved=value<best
@@ -220,12 +258,18 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             else:bad+=1
             history.append(dict(epoch=epoch,global_step=step,train_loss=pending_sum/pending_elements,
                 val_loss=value,lr=optimizer.param_groups[0]['lr'],validation_rmse=valid['rmse']))
+            if objective is not None:
+                history[-1]['train_objective']=objective.summary(pending_region_sse,pending_region_counts)
+                history[-1]['validation_objective']=valid['training_objective']
+                pending_region_sse=np.zeros((5,5));pending_region_counts=np.zeros(5)
             pending_sum=0.;pending_elements=0
             if improved:save(best_path)
             save(last)
             if rank==0:
                 atomic_json(history,folder/'history.json')
                 print(f'CR15 {name} epoch={epoch}/{config["epochs"]} step={step} train={history[-1]["train_loss"]:.7g} val={value:.7g} lr={optimizer.param_groups[0]["lr"]:.4g} bad={bad}/{config["patience"]}',flush=True)
+            if rank==0 and objective is not None:
+                print(f'CR15 objective epoch={epoch} train={history[-1]["train_objective"]["objective_loss"]:.7g} val={valid["training_objective"]["objective_loss"]:.7g} regions_val='+str({name:value['normalized_mse'] for name,value in valid['training_objective']['regions'].items()}),flush=True)
             status('training')
             if epoch_budget and epoch-initial_epoch>=epoch_budget:return interrupted('epoch_budget')
         training_seconds=elapsed+time.perf_counter()-started;finalizing=True
@@ -234,7 +278,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         metrics={}
         for split in ['valid','test','baseline']:
             if not len(stores[split]):continue
-            result=evaluate(model,norm,prepared,split,device,folder/'predictions'/split,stop=wants_stop)
+            result=evaluate(model,norm,prepared,split,device,folder/'predictions'/split,stop=wants_stop,objective=objective)
             if result is None:return interrupted('signal_or_stop_file')
             metrics['validation' if split=='valid' else split]=result
         stats=gather(capacity())

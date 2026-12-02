@@ -7,11 +7,17 @@ import torch
 import torch.distributed as dist
 from tfai.benchmarks.cr15 import load_prepared
 from tfai.benchmarks.cr15_models import MODELS
+from tfai.benchmarks.cr15_objective import DEFAULT_REGION_WEIGHTS,DEFAULT_FIELD_WEIGHTS
+import math
 from tfai.benchmarks.cr15_training import train
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--point-types',action='store_true',help='Five geometry-only role one-hot channels (GeoTransolver)')
+    p.add_argument('--loss-mode',choices=['node','regional'],default='node')
+    p.add_argument('--region-weights',nargs=5,type=float,default=DEFAULT_REGION_WEIGHTS)
+    p.add_argument('--field-weights',nargs=5,type=float,default=DEFAULT_FIELD_WEIGHTS)
     p.add_argument('--model',choices=MODELS,default='GeoTransolver')
     p.add_argument('--grid',type=int,default=64)
     p.add_argument('--pod-rank',type=int,default=32)
@@ -52,6 +58,10 @@ def main():
     if args.grid<32 or args.grid%16:p.error('UNet grid must be >=32 and divisible by 16')
     if min(args.pod_rank,args.geometry_bins,args.graph_owner_nodes,args.graph_edge_chunk)<1:p.error('Model sizes must be positive')
     if args.offload and args.model!='GeoTransolver':p.error('--offload is currently GeoTransolver-only')
+    if args.point_types and args.model!='GeoTransolver':p.error('Point-type input currently supports GeoTransolver only')
+    for weights in [args.region_weights,args.field_weights]:
+        if not all(math.isfinite(w) and w>=0 for w in weights) or sum(weights)<=0:p.error('Weights must be finite, nonnegative with positive sum')
+    if args.loss_mode!='regional' and args.region_weights!=DEFAULT_REGION_WEIGHTS:p.error('Custom region weights require --loss-mode regional')
     torch.set_num_threads(args.threads)
     if args.device=='cuda':
         if not torch.cuda.is_available():raise RuntimeError('GPU unavailable; no silent CPU fallback')
@@ -71,6 +81,9 @@ def main():
         else:prepared=load_prepared(args.prepared)
         excluded=['prepared','output','device','backend','resume','epoch_budget','max_updates','stop_file']
         config={k:(str(v.resolve()) if isinstance(v,Path) else v) for k,v in vars(args).items() if k not in excluded}
+        enhanced=args.point_types or args.loss_mode=='regional' or args.field_weights!=DEFAULT_FIELD_WEIGHTS
+        if not enhanced:
+            for key in ['point_types','loss_mode','region_weights','field_weights']:config.pop(key)
         if args.model=='GeoTransolver':
             # Preserve the existing GeoTransolver resume contract, unchanged.
             for key in ['model','grid','pod_rank','geometry_bins','graph_owner_nodes','graph_edge_chunk','model_cache']:config.pop(key)

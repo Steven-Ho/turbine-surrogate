@@ -26,6 +26,16 @@ mkdir -p "$CR15_RUN_ROOT" logs
 stop_file="$CR15_RUN_ROOT/.stop_${SLURM_JOB_ID}"
 trap 'touch "$stop_file"; wait_interrupted=1' USR1
 extra=()
+if [[ "${CR15_POINT_TYPES:-0}" == 1 ]]; then extra+=(--point-types); fi
+if [[ -n "${CR15_LOSS_MODE:-}" ]]; then extra+=(--loss-mode "$CR15_LOSS_MODE"); fi
+if [[ -n "${CR15_REGION_WEIGHTS:-}" ]]; then
+ read -r -a region_weights <<< "$CR15_REGION_WEIGHTS"
+ extra+=(--region-weights "${region_weights[@]}")
+fi
+if [[ -n "${CR15_FIELD_WEIGHTS:-}" ]]; then
+ read -r -a field_weights <<< "$CR15_FIELD_WEIGHTS"
+ extra+=(--field-weights "${field_weights[@]}")
+fi
 if [[ "${CR15_RESUME:-0}" == 1 ]]; then extra+=(--resume); fi
 if [[ -n "${CR15_MAX_UPDATES:-}" ]]; then extra+=(--max-updates "$CR15_MAX_UPDATES"); fi
 if [[ "${CR15_LARGEST_FIRST:-0}" == 1 ]]; then extra+=(--largest-first); fi

@@ -10,22 +10,7 @@ from pathlib import Path
 import numpy as np
 from prepare_cr15_map import read_map
 
-ROLES=['cell_center','face_flag3_candidate_wall','other_flagged_face','unknown_face','edge_corner_output']
-
-
-def classify(shapes,flags,present):
- roles=[]
- for shape,flag,known in zip(shapes,flags,present):
-  ni,nj,nk=map(int,shape);n=ni*nj*nk
-  if min(ni,nj,nk)<3 or len(flag)!=n or len(known)!=n:raise ValueError('Bad block dimensions/flags')
-  ids=np.arange(n);i=ids%ni;j=ids//ni%nj;k=ids//(ni*nj)
-  faces=((i==0)|(i==ni-1)).astype(np.int8)+((j==0)|(j==nj-1))+((k==0)|(k==nk-1))
-  role=np.full(n,4,dtype=np.uint8);role[faces==0]=0
-  role[(faces==1)&known&(flag==3)]=1
-  role[(faces==1)&known&(flag!=3)]=2
-  role[(faces==1)&~known]=3
-  roles.append(role)
- return roles
+from cr15_point_roles import ROLES,classify
 
 
 def count_roles(sample,shapes,flags,present,targets):

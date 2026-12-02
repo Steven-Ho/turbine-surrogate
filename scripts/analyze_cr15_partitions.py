@@ -14,7 +14,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import analyze_cr15_predictions as base
-from diagnose_cr15_boundaries import classify,ROLES
+from cr15_point_roles import classify,partition_ids,ROLES
 import summarize_fann_run as visual
 
 FIELDS=base.FIELDS;UNITS=base.UNITS
@@ -35,22 +35,6 @@ def summarize(stats):
     result=base.metrics(stats)
     result['velocity_error_rms']=float(np.sqrt(stats['sse'][:3].sum()/stats['nodes']))
     return result
-
-
-def partition_ids(shapes,offsets,flags,present,original_ids):
-    shapes=np.asarray(shapes);offsets=np.asarray(offsets);n=len(original_ids)
-    if shapes.ndim!=2 or shapes.shape[1]!=3 or offsets.dtype.kind not in 'iu' or shapes.dtype.kind not in 'iu':raise ValueError('Invalid structured block metadata')
-    if not np.array_equal(offsets,np.r_[0,np.cumsum(np.prod(shapes,axis=1))]) or int(offsets[-1])!=n:raise ValueError('Block offsets must cover every original output point')
-    if original_ids.dtype.kind not in 'iu' or len(np.unique(original_ids))!=n or original_ids.min()!=0 or original_ids.max()!=n-1:raise ValueError('Original IDs must be a permutation of full structured output IDs')
-    if flags.shape!=(n,) or present.shape!=(n,) or present.dtype.kind!='b':raise ValueError('Invalid grid flag or presence arrays')
-    # Flags/targets may be stored in a permuted row order; classify canonical IDs.
-    canonical_flags=np.empty_like(flags);canonical_present=np.empty_like(present)
-    canonical_flags[original_ids]=flags;canonical_present[original_ids]=present
-    chunks=classify(shapes,[canonical_flags[lo:hi] for lo,hi in zip(offsets[:-1],offsets[1:])],
-                          [canonical_present[lo:hi] for lo,hi in zip(offsets[:-1],offsets[1:])])
-    role=np.concatenate(chunks)[original_ids]
-    if role.shape!=(n,) or not np.all((role>=0)&(role<len(ROLES))):raise ValueError('Invalid/disjoint point-role coverage')
-    return role
 
 
 def grouped_statistics(truth,prediction,roles,chunk=65536):
