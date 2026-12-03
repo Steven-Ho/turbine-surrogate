@@ -278,3 +278,7 @@ bash scripts/submit_cr15_2nodes_long.sh --run-root runs/cr15_geo_base_2nodes_1ep
 ### CR15 稳定训练五组对照
 
 `bash scripts/submit_cr15_geo_stability.sh` 从头提交 baseline、梯度异常跳步、逐模块Adam更新裁剪、beta2=.95、三机制叠加五组400轮训练。各组独占2节点16卡，共用 velocity 输入/损失与原LR调度；日志及统计包含跳步和实际参数更新。训练后用 `scripts/compare_cr15_geo_stability.py` 汇总与基线的误差和耗时对比。详见 [CR15_STABILITY_TRAINING.md](docs/CR15_STABILITY_TRAINING.md)。
+
+### CR15 beta2=.95 的四组800轮对照
+
+`bash scripts/submit_cr15_geo_beta095_compare800.sh` 从头并行提交原9维baseline、roles、regional、velocity；统一Adam beta2=.95、800轮、关闭提前早停及额外稳定机制，每组独占2节点16卡。运行说明和汇总命令见 [CR15_BETA095_COMPARE800.md](docs/CR15_BETA095_COMPARE800.md)。
