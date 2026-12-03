@@ -1,11 +1,15 @@
 """Optional accepted-gradient anomaly guard and module-wise Adam update clipping."""
 from collections import deque
+import copy
 import math
 import numpy as np
 import torch
 
 STABILITY_KEYS=['stability_logging','adaptive_grad_skip','grad_window','grad_warmup','grad_multiplier',
                 'grad_mad_factor','max_consecutive_skips','update_clip','update_param_floor']
+
+
+RECOVERY_KEYS=['grad_recovery','recovery_factor','recovery_limit','recovery_interval']
 
 
 class GradientGuard:
@@ -29,7 +33,7 @@ class GradientGuard:
         self.attempted+=1
         if skip:
             self.skipped+=1;self.consecutive+=1
-            if self.consecutive>=self.config.get('max_consecutive_skips',10):
+            if self.consecutive>=self.config.get('max_consecutive_skips',10) and not self.config.get('grad_recovery',False):
                 raise RuntimeError('Consecutive skipped steps reached safety limit; inspect data/gradients instead of silently skipping training')
         else:
             self.applied+=1;self.consecutive=0;self.window.append(float(norm))
@@ -80,3 +84,43 @@ class LayerClippedAdam(torch.optim.Adam):
         self.last_update_stats=dict(layers=layers,clipped_layers=clipped,min_scale=minimum,
                                     max_relative_update=largest,max_applied_relative_update=largest_after)
         return result
+
+
+def cpu_copy(value):
+    if torch.is_tensor(value):return value.detach().cpu().clone()
+    if isinstance(value,dict):return {k:cpu_copy(v) for k,v in value.items()}
+    if isinstance(value,list):return [cpu_copy(v) for v in value]
+    if isinstance(value,tuple):return tuple(cpu_copy(v) for v in value)
+    return copy.deepcopy(value)
+
+
+class RecoveryBuffer:
+    """Two lagged CPU snapshots; freeze immediately on the first rejected batch."""
+    def __init__(self,config,state=None):
+        self.config=config;self.snapshots=[];self.events=[]
+        if state is not None:
+            self.snapshots=state['snapshots'];self.events=state['events']
+    def capture(self,model,optimizer,guard,step,force=False):
+        if guard.consecutive or (not force and guard.applied%self.config.get('recovery_interval',10)):return
+        self.snapshots.append(dict(model=cpu_copy(model.state_dict()),optimizer=cpu_copy(optimizer.state_dict()),
+                                   window=list(guard.window),step=step))
+        self.snapshots=self.snapshots[-2:]
+    def recover(self,model,optimizer,scheduler,guard,step):
+        if len(self.events)>=self.config.get('recovery_limit',3):raise RuntimeError('Gradient recovery budget exhausted')
+        anchor=self.snapshots[0]
+        current=[g['lr'] for g in optimizer.param_groups]
+        minimum=self.config['min_lr'];factor=self.config.get('recovery_factor',.5)
+        rates=[max(minimum,min(lr,g['lr'])*factor) for lr,g in zip(current,anchor['optimizer']['param_groups'])]
+        if not any(new<old for new,old in zip(rates,current)):raise RuntimeError('Cannot lower LR further during gradient recovery')
+        model.load_state_dict(anchor['model'],strict=True);optimizer.load_state_dict(copy.deepcopy(anchor['optimizer']))
+        optimizer.zero_grad(set_to_none=True)
+        for group,lr in zip(optimizer.param_groups,rates):group['lr']=lr
+        # Keep the validation timeline/best; restart Plateau patience at the lower LR.
+        scheduler._last_lr=rates;scheduler.num_bad_epochs=0;scheduler.cooldown_counter=self.config['lr_cooldown']
+        guard.window.clear();guard.window.extend(anchor['window']);guard.consecutive=0
+        event=dict(step=step,anchor_step=anchor['step'],old_lrs=current,new_lrs=rates,recovery=len(self.events)+1)
+        self.events.append(event)
+        # Replace both anchors: another failed recovery must lower the current LR again.
+        self.snapshots=[];self.capture(model,optimizer,guard,step,force=True)
+        return event
+    def state_dict(self):return dict(snapshots=self.snapshots,events=self.events)

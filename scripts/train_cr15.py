@@ -9,12 +9,16 @@ from tfai.benchmarks.cr15 import load_prepared
 from tfai.benchmarks.cr15_models import MODELS
 from tfai.benchmarks.cr15_objective import DEFAULT_REGION_WEIGHTS,DEFAULT_FIELD_WEIGHTS
 import math
-from tfai.benchmarks.cr15_stability import STABILITY_KEYS
+from tfai.benchmarks.cr15_stability import STABILITY_KEYS,RECOVERY_KEYS
 from tfai.benchmarks.cr15_training import train
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--grad-recovery',action='store_true',help='Explicitly enable bounded rollback on consecutive gradient rejects')
+    p.add_argument('--recovery-factor',type=float,default=.5)
+    p.add_argument('--recovery-limit',type=int,default=3)
+    p.add_argument('--recovery-interval',type=int,default=10)
     p.add_argument('--stability-logging',action='store_true')
     p.add_argument('--adaptive-grad-skip',action='store_true')
     p.add_argument('--grad-window',type=int,default=100)
@@ -74,6 +78,8 @@ def main():
     if args.loss_mode!='regional' and args.region_weights!=DEFAULT_REGION_WEIGHTS:p.error('Custom region weights require --loss-mode regional')
     if not 1<=args.grad_warmup<=args.grad_window or args.max_consecutive_skips<1:p.error('Invalid gradient history/skip counts')
     if not all(math.isfinite(x) for x in [args.grad_multiplier,args.grad_mad_factor,args.update_clip,args.update_param_floor]) or args.grad_multiplier<=1 or args.grad_mad_factor<=0 or args.update_clip<0 or args.update_param_floor<=0:p.error('Invalid stability threshold')
+    if args.grad_recovery and not args.adaptive_grad_skip:p.error('--grad-recovery requires --adaptive-grad-skip')
+    if not 0<args.recovery_factor<1 or min(args.recovery_limit,args.recovery_interval)<1:p.error('Invalid recovery settings')
     torch.set_num_threads(args.threads)
     if args.device=='cuda':
         if not torch.cuda.is_available():raise RuntimeError('GPU unavailable; no silent CPU fallback')
@@ -95,6 +101,8 @@ def main():
         config={k:(str(v.resolve()) if isinstance(v,Path) else v) for k,v in vars(args).items() if k not in excluded}
         if not (args.stability_logging or args.adaptive_grad_skip or args.update_clip):
             for key in STABILITY_KEYS:config.pop(key)
+        if not args.grad_recovery:
+            for key in RECOVERY_KEYS:config.pop(key)
         enhanced=args.point_types or args.loss_mode=='regional' or args.field_weights!=DEFAULT_FIELD_WEIGHTS
         if not enhanced:
             for key in ['point_types','loss_mode','region_weights','field_weights']:config.pop(key)

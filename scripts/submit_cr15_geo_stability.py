@@ -40,7 +40,7 @@ def main():
     CR15_LEARNING_RATE='0.001',CR15_LR_PATIENCE='20',CR15_LR_THRESHOLD='0.001',CR15_LR_COOLDOWN='5',
     CR15_POINT_TYPES='1',CR15_LOSS_MODE='regional',CR15_REGION_WEIGHTS='1 0.1 0.1 0.1 0.01',
     CR15_FIELD_WEIGHTS='2 2 2 1 1',CR15_STABILITY_LOGGING='1',
-    CR15_ADAPTIVE_GRAD_SKIP=PROFILES[profile]['skip'],CR15_UPDATE_CLIP=PROFILES[profile]['clip'],CR15_BETA2=PROFILES[profile]['beta2'],CR15_POINT_ROLE_CACHE_DIR=str(Path('runs/cr15_point_role_cache_v1').resolve()))
+    CR15_GRAD_RECOVERY=PROFILES[profile]['skip'],CR15_ADAPTIVE_GRAD_SKIP=PROFILES[profile]['skip'],CR15_UPDATE_CLIP=PROFILES[profile]['clip'],CR15_BETA2=PROFILES[profile]['beta2'],CR15_POINT_ROLE_CACHE_DIR=str(Path('runs/cr15_point_role_cache_v1').resolve()))
   env.update(settings);prefix='cr15_geo_stability_'+profile
   cmd=['sbatch','--parsable','--exclusive','--nodes=2','--ntasks-per-node=1','--gres=gpu:8','--cpus-per-task=32','--mem=64G',
     '--time='+args.time_limit,'--export=ALL','--job-name='+prefix,'--output=logs/'+prefix+'_%j.out','--error=logs/'+prefix+'_%j.err']

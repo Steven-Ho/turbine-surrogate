@@ -42,7 +42,7 @@ threshold = max(5 * median(G_history),
                 median(G_history) + 6 * 1.4826 * MAD(G_history), 1e-12)
 ```
 
-超过阈值、非有限loss或非有限梯度触发跳步。所有rank通过集体操作共享跳步决定，任何rank拒绝则全部拒绝。跳过时不调用Adam.step，不推进Adam step计数和动量；清空梯度。该batch仍消耗本轮数据，不自动重放；被拒绝范数不进入参考历史。连续10次跳步则报错停止，避免无有效更新地遍历数据。
+超过阈值、非有限loss或非有限梯度触发跳步。所有rank通过集体操作共享跳步决定，任何rank拒绝则全部拒绝。跳过时不调用Adam.step，不推进Adam step计数和动量；清空梯度。该batch仍消耗本轮数据，不自动重放；被拒绝范数不进入参考历史。旧版本连续10次跳步报错；新提交器对 grad_skip/combined 启用下述有界回滚恢复。
 
 参考窗口、累计更新/跳步/裁剪统计随checkpoint保存并精确恢复。日志 `step/global_step` 保持已处理global batch计数以兼容原数据游标；最终 `optimizer_steps` 是实际Adam更新数，`stability.attempted_steps` 是尝试数。train_loss统计所有有限的已处理batch（包括有限跳步batch），非有限loss不计入该均值。跳步会减少有效更新数，因此结果必须连同时间和实际更新数解释。
 
@@ -67,3 +67,30 @@ theta_after = theta_before + scale * Adam_delta
 未启用新机制和新日志时不向配置添加稳定性键，原checkpoint续训保持兼容。新实验续训必须复用 `submissions.json` 的全部原配置和原输出目录，`CR15_RESUME=1`，继续用公共Slurm脚本申请同样资源；默认提交器只建立全新对照目录。不要在续训过程中切换机制，否则拒绝配置不一致。
 
 本地CPU测试覆盖：异常阈值/参考窗口恢复、逐模块实际更新界限和Adam动量、全rank一致跳步、跳步时Adam状态不前进、单卡与2进程DDP、含跳步的精确中途续训、提交配置清理、完整报告比较和缺失结果拒绝。未在本机运行400轮真实CR15，也未提交集群作业。
+
+
+## 连续异常的有界回滚恢复（新增）
+
+新提交器为 grad_skip/combined 设置 `CR15_GRAD_RECOVERY=1`；原 baseline/update_clip/beta095 不变。CLI 为 `--grad-recovery`，仅用于 adaptive-grad-skip；参数 `--recovery-factor .5 --recovery-limit 3 --recovery-interval 10`。孤立异常仍跳步；连续10次异常触发一次恢复。
+
+每10次接受更新保存一份CPU快照，保留最新两份；第一次拒绝后停止刷新。恢复使用较早快照，正常情况下回退约10～20次已接受更新，内容包含模型全部参数/缓冲区、Adam一二阶矩与step、已接受梯度参考窗口。全rank各持有本地快照并同步触发恢复。初始不足两份时使用已有最早快照。
+
+恢复LR设为 `max(min_lr, .5 * min(当前LR, 锚点LR))`，不会自动恢复高LR。保留Plateau的历史验证最佳值，重置其bad-epoch计数并重新进入cooldown；不回退验证history/选优best/早停历史。恢复后重置连续拒绝计数，参考窗口恢复到锚点，异常梯度不进入窗口。不回退数据游标或RNG，不重放已经消耗的批次；已执行更新次数不扣除回滚部分，因此它不等于最终Adam状态保留的step计数。
+
+最多3次恢复。预算用尽或LR已经无法降低时先保存last.pt再报错，避免无限重试。不承诺每次回滚都能解除异常；这是一种需要对照验证的恢复策略，不是对异常数据的判定证明。
+
+快照与恢复事件嵌入last.pt，支持恢复发生前后精确续训，不写每步大磁盘checkpoint。日志增加 `CR15 gradient recovery`（触发step、锚点step、前后LR）；最终report新增 `gradient_recoveries`。比较器也报告恢复次数。新旧恢复策略不同，报告时应标注版本；建议从头重跑验证最终公平性。
+
+### 续训已经失败的 grad_skip 作业
+
+使用本次五组实验的父目录（含 submissions.json），无需在登录节点导入Torch：
+
+```bash
+git pull
+python3 scripts/submit_cr15_geo_stability_resume.py \
+  --run-root runs/cr15_geo_stability_<实际时间和pid>
+```
+
+默认只恢复 grad_skip。若 combined 也失败或安全停止，可显式 `--profiles grad_skip combined`；拒绝对状态仍为training或complete的目录提交，避免重复作业。日志 `logs/cr15_geo_recovery_<profile>_<jobid>.out/.err`，结果仍写原目录；保留新 resubmissions JSON。
+
+旧checkpoint迁移必须显式启用 `--grad-recovery`；只允许新增恢复参数，其他配置仍严格核对。旧checkpoint没有快照时，使用同目录best.pt的完整模型/Adam及参考窗口作为首个锚点；保存 `recovery_migration.json` 记录原配置与新配置。数据位置和已完成轮数沿用last.pt。旧checkpoint最初加载仍然保留其当前模型，达到连续拒绝阈值后才真正执行回滚。

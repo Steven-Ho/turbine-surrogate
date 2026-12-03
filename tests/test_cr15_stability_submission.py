@@ -11,6 +11,7 @@ class SubmissionTests(unittest.TestCase):
    result=subprocess.run([sys.executable,'scripts/submit_cr15_geo_stability.py','--prepared',str(prepared),'--output',str(tmp/'runs')],cwd=ROOT,env=env,text=True,capture_output=True)
    self.assertEqual(result.returncode,0,result.stderr);jobs=[json.loads(s) for s in trace.read_text().splitlines()];self.assertEqual(len(jobs),5)
    for e,skip,clip,beta in zip(jobs,['0','1','0','0','1'],['0','0','.01','0','.01'],['.999','.999','.999','.95','.95']):
+    self.assertEqual(e['CR15_GRAD_RECOVERY'],skip)
     self.assertEqual(e['CR15_ADAPTIVE_GRAD_SKIP'],skip);self.assertEqual(e['CR15_UPDATE_CLIP'],clip);self.assertEqual(e['CR15_BETA2'],beta)
     self.assertEqual(e['CR15_EPOCHS'],'400');self.assertEqual(e['CR15_PATIENCE'],'401');self.assertEqual(e['CR15_LOSS_MODE'],'regional');self.assertEqual(e['CR15_FIELD_WEIGHTS'],'2 2 2 1 1')
     self.assertNotIn('CR15_MAX_UPDATES',e);self.assertEqual(e['CR15_EPOCH_BUDGET'],'0')

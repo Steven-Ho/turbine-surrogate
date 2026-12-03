@@ -20,7 +20,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from .cr15 import FIELDS,UNITS,CR15Normalizer,CR15Store
 from .cr15_models import make_model,model_input
 from .cr15_objective import RegionObjective,region_sse,ROLES
-from .cr15_stability import GradientGuard,LayerClippedAdam,STABILITY_KEYS
+from .cr15_stability import GradientGuard,LayerClippedAdam,STABILITY_KEYS,RECOVERY_KEYS,RecoveryBuffer
 from .fann_ddp import local_rng,restore_local_rng
 from .fann_logging import print
 from .fann_training import atomic_json,RunLockedError
@@ -118,7 +118,9 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     if saved:
         if saved.get('schema')!='cr15-training-v1' or saved['cache_identity']!=prepared['identity']:
             raise ValueError('Checkpoint/cache identity differs')
+        migration=config.get('grad_recovery',False) and not saved['config'].get('grad_recovery',False)
         for key,value in config.items():
+            if migration and key in RECOVERY_KEYS:continue
             if key not in ['epochs','threads'] and saved['config'].get(key)!=value:
                 raise ValueError('Resume configuration changed: '+key)
         if saved['completed_epochs']>config['epochs']:raise ValueError('Target epochs precede checkpoint')
@@ -156,6 +158,14 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         if saved['world_size']==world:restore_local_rng(saved['rng_states'][rank],device)
         elif rank==0:print('CR15 resume: GPU count changed; global case batch retained, exact numerical trajectory not guaranteed',flush=True)
     if epoch and not best_path.is_file():raise ValueError('Missing best validation checkpoint')
+    recovery=RecoveryBuffer(config,saved.get('recovery_state') if saved else None) if config.get('grad_recovery',False) else None
+    if recovery is not None and not recovery.snapshots:
+        if saved and best_path.is_file():
+            anchor=torch.load(best_path,map_location='cpu',weights_only=False)
+            recovery.snapshots=[dict(model=anchor['state_dict'],optimizer=anchor['optimizer_state_dict'],
+                window=(anchor.get('stability_state') or {}).get('window',[]),step=anchor['global_step'])]
+            if rank==0:atomic_json(dict(old_config=saved['config'],new_config=config,anchor_step=anchor['global_step']),folder/'recovery_migration.json')
+        else:recovery.capture(model,optimizer,guard,step,force=True)
     stores={split:CR15Store(paths) for split,paths in prepared['paths'].items()}
     initial_epoch=epoch;updates=0;started=time.perf_counter();stop_local=False;finalizing=False
     previous={}
@@ -183,6 +193,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 state_dict=model.state_dict(),optimizer_state_dict=optimizer.state_dict(),scheduler_state_dict=scheduler.state_dict(),
                 completed_epochs=epoch,position=position,global_step=step,best_score=best,early_stopping_counter=bad,
                 pending_sum=pending_sum,pending_elements=pending_elements,history=history,
+                recovery_state=recovery.state_dict() if recovery is not None else None,
                 stability_state=guard.state_dict() if guard is not None else None,
                 objective_state=dict(sse=pending_region_sse.tolist(),counts=pending_region_counts.tolist()) if objective else None,
                 training_seconds=elapsed+time.perf_counter()-started,rng_states=states,world_size=world),path)
@@ -201,6 +212,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             print(f'CR15 role inputs={config.get("point_types",False)}; loss_mode={objective.mode}; region_weights={objective.regions.tolist()}; field_weights={objective.fields.tolist()}; selection remains unweighted validation normalized MSE',flush=True)
         if rank==0 and guard is not None:
             print(f'CR15 stability: adaptive_skip={config.get("adaptive_grad_skip",False)} warmup={config.get("grad_warmup",20)} window={config.get("grad_window",100)} norm_multiplier={config.get("grad_multiplier",5.)} mad_factor={config.get("grad_mad_factor",6.)} update_clip={config.get("update_clip",0)}; skip consumes cases without Adam/moment update',flush=True)
+        if rank==0 and recovery is not None:print(f'CR15 recovery enabled: factor={config.get("recovery_factor",.5)} limit={config.get("recovery_limit",3)} interval={config.get("recovery_interval",10)} anchor_steps={[a["step"] for a in recovery.snapshots]}',flush=True)
         status('training');save(last)
         while epoch<config['epochs'] and bad<config['patience']:
             order=(sorted(range(len(stores['train'])),key=lambda i:(-prepared['nodes']['train'][i],i)) if config['largest_first'] else
@@ -283,6 +295,15 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                     print(f'CR15 {name} epoch={epoch+1}/{config["epochs"]} batch={math.ceil(position/config["batch_cases"])}/{math.ceil(len(order)/config["batch_cases"])} step={step} cases={position}/{len(order)} batch_cases={len(selected)} loss={float(total_squared)/elements:.7g} lr={optimizer.param_groups[0]["lr"]:.4g} rank0_seconds={time.perf_counter()-batch_started:.3f} peak_GiB={capacity()["gpu_peak_GiB"]:.3f}',flush=True)
                 if rank==0 and objective is not None and (step%config['log_every']==0 or position==len(order)):
                     print(f'CR15 objective step={step} weighted_loss={float((batch_sse*coefficients).sum()):.7g} region_nodes={batch_counts.tolist()}',flush=True)
+                if recovery is not None:
+                    if skip and guard.consecutive>=config.get('max_consecutive_skips',10):
+                        try:event=recovery.recover(model,optimizer,scheduler,guard,step)
+                        except RuntimeError:
+                            save(last)
+                            raise
+                        if rank==0:print('CR15 gradient recovery '+json.dumps(event),flush=True)
+                        save(last);status('training')
+                    elif not skip:recovery.capture(model,optimizer,guard,step)
                 if updates%config['checkpoint_every']==0:save(last);status('training')
             if max_updates is not None and updates>=max_updates:return interrupted('update_budget')
             valid=evaluate(model,norm,prepared,'valid',device,stop=wants_stop,objective=objective)
@@ -325,6 +346,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             cache_identity=prepared['identity'],selection='Minimum complete-validation normalized MSE; test/baseline only after selection',
             label_quality=prepared['contract']['label_quality'],near_wall_metrics_available=False,**metrics)
         if guard is not None:report['stability']=guard.summary()
+        if recovery is not None:report['gradient_recoveries']=recovery.events
         if rank==0:
             atomic_json(report,folder/'report.json')
             print(f'CR15 complete: test normalized MSE={report["test"]["normalized_mse"]:.7g}; test RMSE={report["test"]["rmse"]}; capacity={stats}',flush=True)
