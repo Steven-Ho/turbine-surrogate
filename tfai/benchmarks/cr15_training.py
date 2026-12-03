@@ -20,6 +20,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from .cr15 import FIELDS,UNITS,CR15Normalizer,CR15Store
 from .cr15_models import make_model,model_input
 from .cr15_objective import RegionObjective,region_sse,ROLES
+from .cr15_stability import GradientGuard,LayerClippedAdam,STABILITY_KEYS
 from .fann_ddp import local_rng,restore_local_rng
 from .fann_logging import print
 from .fann_training import atomic_json,RunLockedError
@@ -132,7 +133,11 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     model=make_model(prepared,config,saved).to(device)
     if saved:model.load_state_dict(saved['state_dict'],strict=True)
     ddp=DDP(model,device_ids=[device.index] if device.type=='cuda' else None) if world>1 else None
-    optimizer=torch.optim.Adam(model.parameters(),lr=config['learning_rate'],betas=(config['beta1'],config['beta2']))
+    guard=GradientGuard(config) if any(key in config for key in STABILITY_KEYS) else None
+    if config.get('update_clip',0):
+        optimizer=LayerClippedAdam(model.named_parameters(),ratio=config['update_clip'],param_floor=config.get('update_param_floor',.001),
+                                  lr=config['learning_rate'],betas=(config['beta1'],config['beta2']))
+    else:optimizer=torch.optim.Adam(model.parameters(),lr=config['learning_rate'],betas=(config['beta1'],config['beta2']))
     scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer,mode='min',factor=config['lr_factor'],
         patience=config['lr_patience'],threshold=config['lr_threshold'],threshold_mode='rel',
         cooldown=config['lr_cooldown'],min_lr=config['min_lr'])
@@ -141,6 +146,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     set_global_seed(config['seed']+rank)
     if saved:
         optimizer.load_state_dict(saved['optimizer_state_dict']);scheduler.load_state_dict(saved['scheduler_state_dict'])
+        if guard is not None:guard.load_state_dict(saved['stability_state'])
         epoch=saved['completed_epochs'];position=saved['position'];step=saved['global_step']
         bad=saved['early_stopping_counter'];best=saved['best_score'];history=saved['history']
         pending_sum=saved['pending_sum'];pending_elements=saved['pending_elements'];elapsed=saved['training_seconds']
@@ -177,6 +183,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 state_dict=model.state_dict(),optimizer_state_dict=optimizer.state_dict(),scheduler_state_dict=scheduler.state_dict(),
                 completed_epochs=epoch,position=position,global_step=step,best_score=best,early_stopping_counter=bad,
                 pending_sum=pending_sum,pending_elements=pending_elements,history=history,
+                stability_state=guard.state_dict() if guard is not None else None,
                 objective_state=dict(sse=pending_region_sse.tolist(),counts=pending_region_counts.tolist()) if objective else None,
                 training_seconds=elapsed+time.perf_counter()-started,rng_states=states,world_size=world),path)
         barrier()
@@ -192,6 +199,8 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             print(f'Adam lr={optimizer.param_groups[0]["lr"]} betas={optimizer.param_groups[0]["betas"]}; LR patience={config["lr_patience"]} threshold={config["lr_threshold"]}',flush=True)
         if rank==0 and objective is not None:
             print(f'CR15 role inputs={config.get("point_types",False)}; loss_mode={objective.mode}; region_weights={objective.regions.tolist()}; field_weights={objective.fields.tolist()}; selection remains unweighted validation normalized MSE',flush=True)
+        if rank==0 and guard is not None:
+            print(f'CR15 stability: adaptive_skip={config.get("adaptive_grad_skip",False)} warmup={config.get("grad_warmup",20)} window={config.get("grad_window",100)} norm_multiplier={config.get("grad_multiplier",5.)} mad_factor={config.get("grad_mad_factor",6.)} update_clip={config.get("update_clip",0)}; skip consumes cases without Adam/moment update',flush=True)
         status('training');save(last)
         while epoch<config['epochs'] and bad<config['patience']:
             order=(sorted(range(len(stores['train'])),key=lambda i:(-prepared['nodes']['train'][i],i)) if config['largest_first'] else
@@ -238,12 +247,38 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 reduce_sum(total_squared)
                 if objective is not None:
                     reduce_sum(batch_sse)
-                    pending_region_sse+=batch_sse.cpu().numpy();pending_region_counts+=batch_counts.cpu().numpy()
-                if not torch.isfinite(total_squared):raise ValueError('Nonfinite training loss')
-                torch.nn.utils.clip_grad_norm_(model.parameters(),config['grad_clip'],error_if_nonfinite=True)
-                optimizer.step();synchronize(device)
+                finite_loss=bool(torch.isfinite(total_squared))
+                skip=False;decision={};layer_stats=None
+                if guard is None:
+                    if not finite_loss:raise ValueError('Nonfinite training loss')
+                    torch.nn.utils.clip_grad_norm_(model.parameters(),config['grad_clip'],error_if_nonfinite=True)
+                else:
+                    # Returned norm is BEFORE ordinary clipping. DDP gradients have already synchronized.
+                    raw_norm=torch.nn.utils.clip_grad_norm_(model.parameters(),config['grad_clip'],error_if_nonfinite=False)
+                    norm_max=raw_norm.detach().double().nan_to_num(nan=float("inf"),posinf=float("inf"),neginf=float("inf"))
+                    if world>1:dist.all_reduce(norm_max,op=dist.ReduceOp.MAX)
+                    raw_norm=float(norm_max)
+                    decision=guard.assess(raw_norm,finite_loss)
+                    flag=torch.tensor(int(decision['skip']),device=device)
+                    if world>1:dist.all_reduce(flag,op=dist.ReduceOp.MAX)
+                    skip=bool(flag)
+                    decision['skip']=skip
+                    if skip and decision['reason'] is None:decision['reason']='other_rank'
+                    if not skip and (not finite_loss or not math.isfinite(raw_norm)):raise ValueError('Nonfinite training loss/gradient')
+                if not skip:
+                    optimizer.step()
+                    layer_stats=getattr(optimizer,'last_update_stats',None)
+                else:optimizer.zero_grad(set_to_none=True)
+                if guard is not None:guard.record(raw_norm,skip,layer_stats)
+                synchronize(device)
                 step+=1;updates+=1;position+=len(selected)
-                pending_sum+=float(total_squared);pending_elements+=elements
+                if finite_loss:
+                    pending_sum+=float(total_squared);pending_elements+=elements
+                    if objective is not None:
+                        pending_region_sse+=batch_sse.cpu().numpy();pending_region_counts+=batch_counts.cpu().numpy()
+                if rank==0 and guard is not None and (skip or step%config['log_every']==0 or position==len(order)):
+                    print('CR15 stability '+json.dumps(dict(epoch=epoch+1,step=step,**decision,
+                        **guard.summary(),update=layer_stats),allow_nan=False),flush=True)
                 if rank==0 and (step%config['log_every']==0 or position==len(order)):
                     print(f'CR15 {name} epoch={epoch+1}/{config["epochs"]} batch={math.ceil(position/config["batch_cases"])}/{math.ceil(len(order)/config["batch_cases"])} step={step} cases={position}/{len(order)} batch_cases={len(selected)} loss={float(total_squared)/elements:.7g} lr={optimizer.param_groups[0]["lr"]:.4g} rank0_seconds={time.perf_counter()-batch_started:.3f} peak_GiB={capacity()["gpu_peak_GiB"]:.3f}',flush=True)
                 if rank==0 and objective is not None and (step%config['log_every']==0 or position==len(order)):
@@ -256,8 +291,10 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             improved=value<best
             if improved:best=value;bad=0
             else:bad+=1
+            if not pending_elements:raise ValueError('No finite training losses in completed epoch')
             history.append(dict(epoch=epoch,global_step=step,train_loss=pending_sum/pending_elements,
                 val_loss=value,lr=optimizer.param_groups[0]['lr'],validation_rmse=valid['rmse']))
+            if guard is not None:history[-1]['stability']=guard.summary()
             if objective is not None:
                 history[-1]['train_objective']=objective.summary(pending_region_sse,pending_region_counts)
                 history[-1]['validation_objective']=valid['training_objective']
@@ -283,10 +320,11 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             metrics['validation' if split=='valid' else split]=result
         stats=gather(capacity())
         report=dict(state='complete',model=name,dataset='CR15',completed_epochs=epoch,
-            optimizer_steps=step,best_epoch=checkpoint['completed_epochs'],fields=FIELDS,units=UNITS,config=config,
+            optimizer_steps=guard.applied if guard is not None else step,best_epoch=checkpoint['completed_epochs'],fields=FIELDS,units=UNITS,config=config,
             training_seconds=training_seconds,early_stopped=bad>=config['patience'],capacity=stats,
             cache_identity=prepared['identity'],selection='Minimum complete-validation normalized MSE; test/baseline only after selection',
             label_quality=prepared['contract']['label_quality'],near_wall_metrics_available=False,**metrics)
+        if guard is not None:report['stability']=guard.summary()
         if rank==0:
             atomic_json(report,folder/'report.json')
             print(f'CR15 complete: test normalized MSE={report["test"]["normalized_mse"]:.7g}; test RMSE={report["test"]["rmse"]}; capacity={stats}',flush=True)

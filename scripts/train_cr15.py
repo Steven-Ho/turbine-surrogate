@@ -9,11 +9,21 @@ from tfai.benchmarks.cr15 import load_prepared
 from tfai.benchmarks.cr15_models import MODELS
 from tfai.benchmarks.cr15_objective import DEFAULT_REGION_WEIGHTS,DEFAULT_FIELD_WEIGHTS
 import math
+from tfai.benchmarks.cr15_stability import STABILITY_KEYS
 from tfai.benchmarks.cr15_training import train
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--stability-logging',action='store_true')
+    p.add_argument('--adaptive-grad-skip',action='store_true')
+    p.add_argument('--grad-window',type=int,default=100)
+    p.add_argument('--grad-warmup',type=int,default=20)
+    p.add_argument('--grad-multiplier',type=float,default=5.)
+    p.add_argument('--grad-mad-factor',type=float,default=6.)
+    p.add_argument('--max-consecutive-skips',type=int,default=10)
+    p.add_argument('--update-clip',type=float,default=0.,help='Module-relative actual Adam delta limit; 0 disables')
+    p.add_argument('--update-param-floor',type=float,default=.001)
     p.add_argument('--point-types',action='store_true',help='Five geometry-only role one-hot channels (GeoTransolver)')
     p.add_argument('--loss-mode',choices=['node','regional'],default='node')
     p.add_argument('--region-weights',nargs=5,type=float,default=DEFAULT_REGION_WEIGHTS)
@@ -62,6 +72,8 @@ def main():
     for weights in [args.region_weights,args.field_weights]:
         if not all(math.isfinite(w) and w>=0 for w in weights) or sum(weights)<=0:p.error('Weights must be finite, nonnegative with positive sum')
     if args.loss_mode!='regional' and args.region_weights!=DEFAULT_REGION_WEIGHTS:p.error('Custom region weights require --loss-mode regional')
+    if not 1<=args.grad_warmup<=args.grad_window or args.max_consecutive_skips<1:p.error('Invalid gradient history/skip counts')
+    if not all(math.isfinite(x) for x in [args.grad_multiplier,args.grad_mad_factor,args.update_clip,args.update_param_floor]) or args.grad_multiplier<=1 or args.grad_mad_factor<=0 or args.update_clip<0 or args.update_param_floor<=0:p.error('Invalid stability threshold')
     torch.set_num_threads(args.threads)
     if args.device=='cuda':
         if not torch.cuda.is_available():raise RuntimeError('GPU unavailable; no silent CPU fallback')
@@ -81,6 +93,8 @@ def main():
         else:prepared=load_prepared(args.prepared)
         excluded=['prepared','output','device','backend','resume','epoch_budget','max_updates','stop_file']
         config={k:(str(v.resolve()) if isinstance(v,Path) else v) for k,v in vars(args).items() if k not in excluded}
+        if not (args.stability_logging or args.adaptive_grad_skip or args.update_clip):
+            for key in STABILITY_KEYS:config.pop(key)
         enhanced=args.point_types or args.loss_mode=='regional' or args.field_weights!=DEFAULT_FIELD_WEIGHTS
         if not enhanced:
             for key in ['point_types','loss_mode','region_weights','field_weights']:config.pop(key)

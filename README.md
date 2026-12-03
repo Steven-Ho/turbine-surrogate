@@ -274,3 +274,7 @@ bash scripts/submit_cr15_2nodes_long.sh --run-root runs/cr15_geo_base_2nodes_1ep
 ### CR15 点类型与分区损失对照
 
 `bash scripts/submit_cr15_geo_regions.sh` 提交三组从头训练：点类型输入、分区损失、速度场加权。每组独占2节点16卡，保留原验证指标用于选优；复用 prepared 和几何缓存。配置、日志、缓存及续训说明见 [CR15_REGION_TRAINING.md](docs/CR15_REGION_TRAINING.md)。
+
+### CR15 稳定训练五组对照
+
+`bash scripts/submit_cr15_geo_stability.sh` 从头提交 baseline、梯度异常跳步、逐模块Adam更新裁剪、beta2=.95、三机制叠加五组400轮训练。各组独占2节点16卡，共用 velocity 输入/损失与原LR调度；日志及统计包含跳步和实际参数更新。训练后用 `scripts/compare_cr15_geo_stability.py` 汇总与基线的误差和耗时对比。详见 [CR15_STABILITY_TRAINING.md](docs/CR15_STABILITY_TRAINING.md)。

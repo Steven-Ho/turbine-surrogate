@@ -26,6 +26,11 @@ mkdir -p "$CR15_RUN_ROOT" logs
 stop_file="$CR15_RUN_ROOT/.stop_${SLURM_JOB_ID}"
 trap 'touch "$stop_file"; wait_interrupted=1' USR1
 extra=()
+if [[ "${CR15_STABILITY_LOGGING:-0}" == 1 ]]; then extra+=(--stability-logging); fi
+if [[ "${CR15_ADAPTIVE_GRAD_SKIP:-0}" == 1 ]]; then extra+=(--adaptive-grad-skip); fi
+if [[ -n "${CR15_UPDATE_CLIP:-}" ]]; then extra+=(--update-clip "$CR15_UPDATE_CLIP"); fi
+if [[ -n "${CR15_PATIENCE:-}" ]]; then extra+=(--patience "$CR15_PATIENCE"); fi
+if [[ -n "${CR15_BETA2:-}" ]]; then extra+=(--beta2 "$CR15_BETA2"); fi
 if [[ "${CR15_POINT_TYPES:-0}" == 1 ]]; then extra+=(--point-types); fi
 if [[ -n "${CR15_LOSS_MODE:-}" ]]; then extra+=(--loss-mode "$CR15_LOSS_MODE"); fi
 if [[ -n "${CR15_REGION_WEIGHTS:-}" ]]; then
