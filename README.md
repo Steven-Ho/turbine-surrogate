@@ -282,3 +282,7 @@ bash scripts/submit_cr15_2nodes_long.sh --run-root runs/cr15_geo_base_2nodes_1ep
 ### CR15 beta2=.95 的四组800轮对照
 
 `bash scripts/submit_cr15_geo_beta095_compare800.sh` 从头并行提交原9维baseline、roles、regional、velocity；统一Adam beta2=.95、800轮、关闭提前早停及额外稳定机制，每组独占2节点16卡。运行说明和汇总命令见 [CR15_BETA095_COMPARE800.md](docs/CR15_BETA095_COMPARE800.md)。
+
+### CR15 三组继续至1600轮并跟踪速度误差
+
+`bash scripts/submit_cr15_geo_beta095_continue.sh` 自动定位唯一800轮实验，将roles/regional/velocity复制到独立目录续训至1600轮，保留原LR/Adam/Plateau，并分别输出五场MSE最优与速度向量相对L2最优模型。见 [CR15_CONTINUE1600.md](docs/CR15_CONTINUE1600.md)。

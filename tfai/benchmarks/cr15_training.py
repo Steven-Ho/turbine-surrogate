@@ -85,6 +85,9 @@ def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False,obje
     result=dict(fields=FIELDS,units=UNITS,nodes=int(count),cases=int(cases),
         normalized_mse=float(normalized_sse/(count*channels)),rmse=np.sqrt(sse/count).tolist(),
         mae=(absolute/count).tolist(),r2=[float(1-a/b) if b>0 else None for a,b in zip(sse,denominator)],
+        relative_l2=[float(math.sqrt(a/b)) if b>0 else None for a,b in zip(sse,square)],
+        vrmse=[float(math.sqrt(a/b)) if b>0 else None for a,b in zip(sse,denominator)],
+        velocity_vector_relative_l2=float(math.sqrt(sse[:3].sum()/square[:3].sum())) if square[:3].sum()>0 else None,
         samples=sorted(all_rows,key=lambda row:row['source']))
     if objective is not None:
         packed=reduce_sum(torch.tensor(np.r_[region_totals.ravel(),region_counts],device=device)).cpu().numpy()
@@ -118,9 +121,12 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     if saved:
         if saved.get('schema')!='cr15-training-v1' or saved['cache_identity']!=prepared['identity']:
             raise ValueError('Checkpoint/cache identity differs')
+        if saved['config'].get('track_velocity',False) and not config.get('track_velocity',False):raise ValueError('Resume configuration changed: track_velocity')
         migration=config.get('grad_recovery',False) and not saved['config'].get('grad_recovery',False)
         for key,value in config.items():
             if migration and key in RECOVERY_KEYS:continue
+            if key=='track_velocity' and value is True and not saved['config'].get(key,False):continue
+            if key=='patience' and config['epochs']>saved['config']['epochs'] and value>=saved['config']['patience']:continue
             if key not in ['epochs','threads'] and saved['config'].get(key)!=value:
                 raise ValueError('Resume configuration changed: '+key)
         if saved['completed_epochs']>config['epochs']:raise ValueError('Target epochs precede checkpoint')
@@ -168,6 +174,9 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         else:recovery.capture(model,optimizer,guard,step,force=True)
     stores={split:CR15Store(paths) for split,paths in prepared['paths'].items()}
     initial_epoch=epoch;updates=0;started=time.perf_counter();stop_local=False;finalizing=False
+    track_velocity=config.get('track_velocity',False);velocity_path=folder/'best_velocity.pt'
+    velocity_best=saved.get('best_velocity_score',math.inf) if saved else math.inf
+    velocity_initialized=not track_velocity or not saved or (saved['config'].get('track_velocity',False) and saved.get('velocity_tracking_initialized',True))
     previous={}
     def handler(_number,_frame):
         nonlocal stop_local
@@ -193,10 +202,17 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 state_dict=model.state_dict(),optimizer_state_dict=optimizer.state_dict(),scheduler_state_dict=scheduler.state_dict(),
                 completed_epochs=epoch,position=position,global_step=step,best_score=best,early_stopping_counter=bad,
                 pending_sum=pending_sum,pending_elements=pending_elements,history=history,
+                best_velocity_score=velocity_best,velocity_tracking_initialized=velocity_initialized,
                 recovery_state=recovery.state_dict() if recovery is not None else None,
                 stability_state=guard.state_dict() if guard is not None else None,
                 objective_state=dict(sse=pending_region_sse.tolist(),counts=pending_region_counts.tolist()) if objective else None,
                 training_seconds=elapsed+time.perf_counter()-started,rng_states=states,world_size=world),path)
+        barrier()
+    def save_velocity(score,source_epoch,source=None):
+        if rank==0:
+            atomic_torch_save(dict(schema='cr15-velocity-best-v1',state_dict=source['state_dict'] if source else model.state_dict(),
+                config=config,normalization=norm.state(),cache_identity=prepared['identity'],fields=FIELDS,
+                completed_epochs=source_epoch,validation_velocity_vector_relative_l2=score),velocity_path)
         barrier()
     def interrupted(reason):
         if not finalizing:save(last)
@@ -213,6 +229,24 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         if rank==0 and guard is not None:
             print(f'CR15 stability: adaptive_skip={config.get("adaptive_grad_skip",False)} warmup={config.get("grad_warmup",20)} window={config.get("grad_window",100)} norm_multiplier={config.get("grad_multiplier",5.)} mad_factor={config.get("grad_mad_factor",6.)} update_clip={config.get("update_clip",0)}; skip consumes cases without Adam/moment update',flush=True)
         if rank==0 and recovery is not None:print(f'CR15 recovery enabled: factor={config.get("recovery_factor",.5)} limit={config.get("recovery_limit",3)} interval={config.get("recovery_interval",10)} anchor_steps={[a["step"] for a in recovery.snapshots]}',flush=True)
+        if track_velocity and not velocity_initialized:
+            # On migration compare both available checkpoints, using validation only.
+            if saved:
+                if best_path.is_file():
+                    candidate=torch.load(best_path,map_location='cpu',weights_only=False)
+                    model.load_state_dict(candidate['state_dict'])
+                    scored=evaluate(model,norm,prepared,'valid',device,stop=wants_stop)
+                    if scored is None:
+                        model.load_state_dict(saved['state_dict'])
+                        return interrupted('signal_or_stop_file')
+                    velocity_best=scored['velocity_vector_relative_l2'];save_velocity(velocity_best,candidate['completed_epochs'],candidate)
+                    model.load_state_dict(saved['state_dict'])
+                scored=evaluate(model,norm,prepared,'valid',device,stop=wants_stop)
+                if scored is None:return interrupted('signal_or_stop_file')
+                score=scored['velocity_vector_relative_l2']
+                if score<velocity_best:velocity_best=score;save_velocity(score,epoch)
+            velocity_initialized=True
+        if track_velocity and math.isfinite(velocity_best) and not velocity_path.is_file():raise ValueError('Missing best_velocity.pt')
         status('training');save(last)
         while epoch<config['epochs'] and bad<config['patience']:
             order=(sorted(range(len(stores['train'])),key=lambda i:(-prepared['nodes']['train'][i],i)) if config['largest_first'] else
@@ -315,6 +349,11 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             if not pending_elements:raise ValueError('No finite training losses in completed epoch')
             history.append(dict(epoch=epoch,global_step=step,train_loss=pending_sum/pending_elements,
                 val_loss=value,lr=optimizer.param_groups[0]['lr'],validation_rmse=valid['rmse']))
+            if track_velocity:
+                score=valid['velocity_vector_relative_l2']
+                history[-1].update(validation_velocity_vector_relative_l2=score,validation_relative_l2=valid['relative_l2'],validation_vrmse=valid['vrmse'])
+                if score<velocity_best:velocity_best=score;save_velocity(score,epoch)
+                if rank==0:print(f'CR15 velocity epoch={epoch} val_relative_L2={score:.7g} best={velocity_best:.7g}',flush=True)
             if guard is not None:history[-1]['stability']=guard.summary()
             if objective is not None:
                 history[-1]['train_objective']=objective.summary(pending_region_sse,pending_region_counts)
@@ -350,6 +389,20 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         if rank==0:
             atomic_json(report,folder/'report.json')
             print(f'CR15 complete: test normalized MSE={report["test"]["normalized_mse"]:.7g}; test RMSE={report["test"]["rmse"]}; capacity={stats}',flush=True)
+        if track_velocity:
+            selected=torch.load(velocity_path,map_location='cpu',weights_only=False);model.load_state_dict(selected['state_dict'])
+            speed_metrics={}
+            for split in ['valid','test','baseline']:
+                if not len(stores[split]):continue
+                result=evaluate(model,norm,prepared,split,device,folder/'predictions_velocity'/split,stop=wants_stop,objective=objective)
+                if result is None:return interrupted('signal_or_stop_file')
+                speed_metrics['validation' if split=='valid' else split]=result
+            if rank==0:
+                atomic_json(dict(model=name,dataset='CR15',state='complete',completed_epochs=epoch,best_epoch=selected['completed_epochs'],
+                    config=config,cache_identity=prepared['identity'],fields=FIELDS,units=UNITS,
+                    selection='Minimum validation pooled velocity-vector relative L2 among available checkpoints; test only after selection',
+                    **speed_metrics),folder/'report_velocity.json')
+                print(f'CR15 velocity complete: best_epoch={selected["completed_epochs"]} test_relative_L2={speed_metrics["test"]["velocity_vector_relative_l2"]:.7g}; fields_relative_L2={speed_metrics["test"]["relative_l2"]}; fields_VRMSE={speed_metrics["test"]["vrmse"]}',flush=True)
         status('complete',best_epoch=checkpoint['completed_epochs'],capacity=stats);barrier();return report
     except Exception as error:
         status('failed',error=str(error));raise

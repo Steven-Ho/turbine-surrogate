@@ -15,6 +15,7 @@ from tfai.benchmarks.cr15_training import train
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--track-velocity',action='store_true')
     p.add_argument('--grad-recovery',action='store_true',help='Explicitly enable bounded rollback on consecutive gradient rejects')
     p.add_argument('--recovery-factor',type=float,default=.5)
     p.add_argument('--recovery-limit',type=int,default=3)
@@ -103,6 +104,7 @@ def main():
             for key in STABILITY_KEYS:config.pop(key)
         if not args.grad_recovery:
             for key in RECOVERY_KEYS:config.pop(key)
+        if not args.track_velocity:config.pop('track_velocity')
         enhanced=args.point_types or args.loss_mode=='regional' or args.field_weights!=DEFAULT_FIELD_WEIGHTS
         if not enhanced:
             for key in ['point_types','loss_mode','region_weights','field_weights']:config.pop(key)
