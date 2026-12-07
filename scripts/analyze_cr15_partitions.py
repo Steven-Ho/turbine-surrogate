@@ -146,6 +146,7 @@ def plot_budget(results,output):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--report-name',choices=['report.json','report_velocity.json'],default='report.json')
     p.add_argument('--run-root',type=Path);p.add_argument('--prepared',type=Path);p.add_argument('--output',type=Path)
     p.add_argument('--splits',nargs='+',choices=['validation','test','baseline'],default=['validation','test','baseline'])
     p.add_argument('--path-map',action='append',default=[],metavar='OLD=NEW');args=p.parse_args()
@@ -154,7 +155,7 @@ def main():
     for item in args.path_map:
         if '=' not in item:p.error('path-map must be OLD=NEW')
         mappings.append(item.split('=',1))
-    folder=base.discover(args.run_root);report=json.loads((folder/'report.json').read_text())
+    folder=base.discover(args.run_root);report=json.loads((folder/args.report_name).read_text())
     if report.get('dataset')!='CR15' or report.get('state')!='complete' or report.get('fields')!=FIELDS:raise ValueError('Expected completed five-field CR15 report')
     prepared=args.prepared.expanduser().resolve() if args.prepared else None
     output=(args.output or folder/f'cr15_partition_evaluation_{datetime.now():%Y%m%d_%H%M%S}').resolve();archive=output.with_name(output.name+'.zip')
