@@ -1,0 +1,62 @@
+"""Run Data_TH GeoTransolver parity, capacity, or fine-tuning experiments."""
+import argparse
+from pathlib import Path
+
+import torch
+import torch.distributed as dist
+
+from tfai.benchmarks.data_th import SCHEMES
+from tfai.benchmarks.data_th_transfer import Runtime, SOURCE_MEMBERS, run
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--source-member", choices=SOURCE_MEMBERS, default="best_velocity.pt")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--schemes", nargs="+", choices=SCHEMES, default=["ORI"])
+    parser.add_argument("--holdout-scheme", choices=SCHEMES)
+    parser.add_argument("--mode", choices=("fit", "capacity", "parity"), default="fit")
+    parser.add_argument("--init", choices=("transfer", "random"), default="transfer")
+    parser.add_argument("--coordinates", choices=("target", "source"), default="target")
+    parser.add_argument("--output-init", choices=("reset", "affine"), default="reset")
+    parser.add_argument("--roles", action="store_true")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument("--backend")
+    parser.add_argument("--amp", choices=("off", "bf16"), default="bf16")
+    parser.add_argument("--nodes", type=int, default=100000, help="0 uses the entire fluid mesh")
+    parser.add_argument("--chunk", type=int, default=32768)
+    parser.add_argument("--epochs", type=int, default=100)
+    parser.add_argument("--updates", type=int, default=0, help="optional per-launch budget")
+    parser.add_argument("--freeze", type=int, default=10)
+    parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--test", action="store_true", help="evaluate the locked test split after model selection")
+    parser.add_argument("--stop-file", type=Path)
+    args = parser.parse_args()
+    args.schemes = list(dict.fromkeys(args.schemes))
+    if args.holdout_scheme and (len(args.schemes) < 2 or args.holdout_scheme not in args.schemes):
+        parser.error("Include both the held-out scheme and another scheme in --schemes")
+    if min(args.nodes, args.freeze, args.updates) < 0 or min(args.threads, args.epochs, args.chunk, args.lr) <= 0:
+        parser.error("Invalid budget, dimensions or learning rate")
+    if args.mode == "capacity" and not 1 <= args.updates < 5:
+        parser.error("Capacity mode requires an update budget from 1 to 4")
+    if args.mode != "fit" and args.test:
+        parser.error("Only a model selected in fit mode can evaluate the test split")
+    if args.resume and not (args.output / "last.pt").is_file():
+        parser.error("Resume expects a Data_TH last.pt in the run output directory")
+    if not args.resume and args.output.exists():
+        parser.error("Use a new output directory or --resume")
+    torch.set_num_threads(args.threads)
+    try:
+        run(args, Runtime(args))
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,51 @@
+# Data_TH GeoTransolver 集群实施与回传
+
+本文件对应 [Data_TH 微调方案](data_th_geotransolver_finetuning_plan.md)。首轮集群工作测量域并行数值和显存容量。正式 ORI 对照等容量结果通过后再启动。
+
+## 本地交付和配置
+
+- `scripts/prepare_data_th.py` 从原始 CGNS 和工况表生成可内存映射的五场缓存、原生 1 基节点 ID、命名面边界分类、各工况网格哈希和训练集专用归一化。ORI、TLW、GE_E3 共 21 例在本地准备成功。所有同方案工况的流体坐标、单元连接和单元范围检查一致。
+- `scripts/train_data_th.py` 支持检查点迁移、随机对照、按算例续训、验证、测试锁定后导出原生节点 ID，以及现有 GeoTransolver 域并行。通过 `--nodes 0` 运行完整流体域。固定采样集由几何和经核对的边界角色分层取得，各对照共享节点身份。
+- 当前入口采用原生 CFX 轴向和目标训练几何坐标归一化，角色输入默认为屏蔽，输出头重新初始化。CGNS 能确认字段位置和名称，速度参考系及压力零点仍需原求解设置确认。容量通过后可以先报告目标域原生参考系下的预训练迁移试验。确认对应关系后再评估 `--coordinates source`、`--output-init affine` 和 `--roles`。
+- 按旧模型语义保留入口流角、湍流强度及转速的固定输入占位。入口总压、总温和背压来自工况表。出口真实场只用于监督或评价。
+
+## 提交首轮检查
+
+在集群现有的 `turbine-surrogate` 工作树中从 GitHub 更新代码。`DATA_TH_SOURCE` 可直接指向集群原有的 1600 轮 `velocity/GeoTransolver/best_velocity.pt`，也可指向本地 `checkpoints.zip`。运行时从集群文件系统读取 CR15 权重和 Data_TH。保留现有 X203 的 Python 3.10 环境，确认可导入 `torch`、`torch_geometric`、`numpy`、`scipy`、`h5py`。批脚本沿用项目的 `TURBINE_VENV`、`TURBINE_OPENGL_RUNTIME` 环境变量。
+
+```bash
+git pull --ff-only origin master
+mkdir -p logs
+export DATA_TH_ROOT=/absolute/path/to/Data_TH
+export DATA_TH_SOURCE=/absolute/path/to/velocity/GeoTransolver/best_velocity.pt
+export DATA_TH_RUN_ROOT="$PWD/runs/data_th_gate"
+export DATA_TH_STAGE=gate DATA_TH_GPUS=4
+sbatch --parsable scripts/slurm_data_th.sh
+```
+
+如果已有从本地复制的完整缓存，设置 `DATA_TH_PREPARED=/absolute/path/to/data_th_prepared_v1` 后可跳过原始 CGNS 读取。缓存包括 manifest 和三个方案目录，约 2.6 GiB。默认入口先在 `runs/data_th_prepared_v1` 准备缓存，再运行四卡 FP32/BF16 域并行对照与 ORI 10 万节点单卡真实两步更新。各容量运行使用新的输出目录。作业失败后查看最后一步和日志，在新父目录重试或对已写入检查点的同配置运行使用 `--resume`。
+
+请回传 `logs/data_th_geo_<job>.out`、`logs/data_th_geo_<job>.err`、`runs/data_th_gate/parity_{off,bf16}/parity.json`、`runs/data_th_gate/ori_100k/{configuration,status}.json`。若作业失败，回传现有日志及已生成的 JSON 即可。
+
+## 整域容量与正式对照
+
+小规模检查通过后，通过以下命令测试 ORI 原生 4,911,626 节点。脚本测两步真实更新、完整验证，并从目标检查点恢复后再更新一步。记录实际显存与 CPU 主存峰值。只有四卡容量不足时，改用新父目录并同时设置 `DATA_TH_GPUS=8` 与 `sbatch --gres=gpu:8`。
+
+```bash
+export DATA_TH_STAGE=full DATA_TH_GPUS=4
+export DATA_TH_RUN_ROOT="$PWD/runs/data_th_ori_full_capacity"
+sbatch --parsable scripts/slurm_data_th.sh
+```
+
+请回传整域作业日志、`ori_full/{configuration,status}.json`。完整验证耗时、峰值显存和主存用于确定正式训练的节点规模、卡数和墙钟。采样试验的结果用对应采样节点上的插值重新对照。
+
+正式阶段将 `DATA_TH_STAGE=fit`，为 A、B 的每个 seed 和学习率候选分别指定 `DATA_TH_FIT_OUTPUT`。A 使用 `--init transfer --seed SEED`，B 使用 `--init random --lr 0.0001 --seed SEED` 和 `--init random --lr 0.0003 --seed SEED`。三组共享同一个通过容量门槛的 `--nodes`。集群首次运行用 `sbatch scripts/slurm_data_th.sh` 后接上述参数。验证报告齐后，由下面命令选择 B 的学习率并判断预设门槛。
+
+```bash
+PYTHONPATH="$PWD" python scripts/compare_data_th_transfer.py \
+  --transfer /path/to/a42 /path/to/a43 /path/to/a44 \
+  --random /path/to/b42_lr1 /path/to/b42_lr3 /path/to/b43_lr1 /path/to/b43_lr3 /path/to/b44_lr1 /path/to/b44_lr3 \
+  --output runs/data_th_validation_comparison.json
+```
+
+选定配置后对同一输出目录和参数加 `--resume --test`，从目标验证最佳检查点导出 `case007` 预测。使用指标和预测节点 ID 对齐后再做残差图。扩展固定几何试验使用 `--schemes ORI TLW GE_E3`，单独的跨几何试验增加 `--holdout-scheme X`。该方案的七档数据均从训练和选优中排除，仅在锁定测试时评估。
