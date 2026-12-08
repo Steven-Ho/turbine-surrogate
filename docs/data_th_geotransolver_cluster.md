@@ -11,21 +11,17 @@
 
 ## 提交首轮检查
 
-在集群现有的 `turbine-surrogate` 工作树中从 GitHub 更新代码。`DATA_TH_SOURCE` 可直接指向集群原有的 1600 轮 `velocity/GeoTransolver/best_velocity.pt`，也可指向本地 `checkpoints.zip`。运行时从集群文件系统读取 CR15 权重和 Data_TH。保留现有 X203 的 Python 3.10 环境，确认可导入 `torch`、`torch_geometric`、`numpy`、`scipy`、`h5py`。批脚本沿用项目的 `TURBINE_VENV`、`TURBINE_OPENGL_RUNTIME` 环境变量。
+在集群现有的 `turbine-surrogate` 工作树中从 GitHub 更新代码。批脚本默认使用 `$HOME/Dataset/Data_TH` 和项目下现有 1600 轮实验的 `velocity/GeoTransolver/best_velocity.pt`。默认阶段为四卡 `gate`，输出到 `runs/data_th_<job>`。如需更换路径，可在提交时覆盖 `DATA_TH_ROOT` 或 `DATA_TH_SOURCE`。后者也支持指向集群上的 `checkpoints.zip`。保留现有 X203 的 Python 3.10 环境，确认可导入 `torch`、`torch_geometric`、`numpy`、`scipy`、`h5py`。批脚本沿用项目的 `TURBINE_VENV`、`TURBINE_OPENGL_RUNTIME` 环境变量。
 
 ```bash
 git pull --ff-only origin master
 mkdir -p logs
-export DATA_TH_ROOT=/absolute/path/to/Data_TH
-export DATA_TH_SOURCE=/absolute/path/to/velocity/GeoTransolver/best_velocity.pt
-export DATA_TH_RUN_ROOT="$PWD/runs/data_th_gate"
-export DATA_TH_STAGE=gate DATA_TH_GPUS=4
 sbatch --parsable scripts/slurm_data_th.sh
 ```
 
 如果已有从本地复制的完整缓存，设置 `DATA_TH_PREPARED=/absolute/path/to/data_th_prepared_v1` 后可跳过原始 CGNS 读取。三方案完整缓存约 2.6 GiB。`gate` 和 `full` 默认只准备 ORI，缓存写入 `runs/data_th_prepared_v1_ORI`。首轮运行四卡 FP32/BF16 域并行对照与 ORI 10 万节点单卡真实两步更新。准备脚本先检查本次所需 CGNS 是否能打开。若 HDF5 报文件截断，按日志里的完整路径重新传输该文件后重试。TLW 和 GE_E3 在选择相应方案训练时才需要通过数据检查。各容量运行使用新的输出目录。作业失败后查看最后一步和日志，在新父目录重试或对已写入检查点的同配置运行使用 `--resume`。
 
-请回传 `logs/data_th_geo_<job>.out`、`logs/data_th_geo_<job>.err`、`runs/data_th_gate/parity_{off,bf16}/parity.json`、`runs/data_th_gate/ori_100k/{configuration,status}.json`。若作业失败，回传现有日志及已生成的 JSON 即可。
+请回传 `logs/data_th_geo_<job>.out`、`logs/data_th_geo_<job>.err`、`runs/data_th_<job>/parity_{off,bf16}/parity.json`、`runs/data_th_<job>/ori_100k/{configuration,status}.json`。若作业失败，回传现有日志及已生成的 JSON 即可。
 
 ## 整域容量与正式对照
 
@@ -39,7 +35,7 @@ sbatch --parsable scripts/slurm_data_th.sh
 
 请回传整域作业日志、`ori_full/{configuration,status}.json`。完整验证耗时、峰值显存和主存用于确定正式训练的节点规模、卡数和墙钟。采样试验的结果用对应采样节点上的插值重新对照。
 
-正式阶段将 `DATA_TH_STAGE=fit`，为 A、B 的每个 seed 和学习率候选分别指定 `DATA_TH_FIT_OUTPUT`。A 使用 `--init transfer --seed SEED`，B 使用 `--init random --lr 0.0001 --seed SEED` 和 `--init random --lr 0.0003 --seed SEED`。三组共享同一个通过容量门槛的 `--nodes`。集群首次运行用 `sbatch scripts/slurm_data_th.sh` 后接上述参数。验证报告齐后，由下面命令选择 B 的学习率并判断预设门槛。
+正式阶段将 `DATA_TH_STAGE=fit`，默认每个作业输出到 `runs/data_th_<job>/fit`。如需自定义输出，给 A、B 的每个 seed 和学习率候选分别指定 `DATA_TH_FIT_OUTPUT`。A 使用 `--init transfer --seed SEED`，B 使用 `--init random --lr 0.0001 --seed SEED` 和 `--init random --lr 0.0003 --seed SEED`。三组共享同一个通过容量门槛的 `--nodes`。集群首次运行用 `sbatch scripts/slurm_data_th.sh` 后接上述参数。验证报告齐后，由下面命令选择 B 的学习率并判断预设门槛。
 
 ```bash
 PYTHONPATH="$PWD" python scripts/compare_data_th_transfer.py \
