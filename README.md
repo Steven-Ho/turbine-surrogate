@@ -286,3 +286,7 @@ bash scripts/submit_cr15_2nodes_long.sh --run-root runs/cr15_geo_base_2nodes_1ep
 ### CR15 三组继续至1600轮并跟踪速度误差
 
 `bash scripts/submit_cr15_geo_beta095_continue.sh` 自动定位唯一800轮实验，将roles/regional/velocity复制到独立目录续训至1600轮，保留原LR/Adam/Plateau，并分别输出五场MSE最优与速度向量相对L2最优模型。见 [CR15_CONTINUE1600.md](docs/CR15_CONTINUE1600.md)。
+
+### CR15 综合分析报告
+
+训练对照、续训、L2/VRMSE、分区与近壁误差、原始数据核验、条带与S1可视化修正、面积加权评价，统一整理于 [CR15_ANALYSIS_REPORT.md](docs/CR15_ANALYSIS_REPORT.md)。

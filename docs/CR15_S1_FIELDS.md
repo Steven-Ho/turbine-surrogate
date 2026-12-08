@@ -16,3 +16,7 @@ vtkCutter intersects original structured volume cells with the cylinder, with th
 Output: runs/cr15_s1_fields_<timestamp>.zip with model/case/s1_<span>.png, sections.json and notes. Logs: logs/cr15_s1_fields_<jobid>.out/.err. No new training or inference. Requires existing VTK dependency and original inmeshcfd.xyz files. CPU runtime sources the project's optional OpenGL runtime environment for VTK library loading, but performs no GPU rendering.
 
 Checks: local real CR15W_0001 grid cut (14,600 polygons at nominal 90% radius); prediction=truth gives exactly zero error; synthetic known velocity offset gives exactly 5 m/s on every cut cell; incompatible mesh/output dimensions rejected.
+
+## 2026-12-08 面积评价更新
+
+新增统一色标参数 `--speed-max 1200 --error-max 300`；色标上限外数值仅显示饱和，不裁剪统计值。新增sections.csv及面积加权向量RMSE、相对L2、P95、>50/>100/>300m/s面积比例。面积采用圆柱展开坐标多边形近似，细节及全部诊断结论见 [CR15_ANALYSIS_REPORT.md](CR15_ANALYSIS_REPORT.md)。已有只有PNG和最大误差的ZIP不能准确补算这些指标，需要重新运行绘图脚本读取网格/预测。
