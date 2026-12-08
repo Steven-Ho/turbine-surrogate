@@ -153,8 +153,32 @@ def copy_solution(folder, zone, case, n):
     return total, square
 
 
+def checked_sources(root, schemes, operating):
+    """Open all requested CGNS headers before doing the expensive conversion."""
+    sources = {}
+    for scheme in schemes:
+        for case, bc in operating.items():
+            matches = sorted((root / scheme).glob(f"case{case:03}_*/*_FSI.cgns"))
+            if len(matches) != 1:
+                raise ValueError(f"Expected one CGNS for {scheme}/case{case:03} under {root}, found {len(matches)}")
+            source = matches[0]
+            if not source.parent.name.endswith(f"_{int(bc['outlet_backpressure'] / 1000)}kpa"):
+                raise ValueError(f"Wrong pressure label in directory: {source}")
+            try:
+                with h5py.File(source, "r"):
+                    pass
+            except OSError as error:
+                message = f"Cannot open CGNS {source} ({source.stat().st_size} bytes): {error}"
+                if "truncated file" in str(error):
+                    message += ". Recopy the complete CGNS from the source before retrying."
+                raise OSError(message) from error
+            sources[scheme, case] = source
+    return sources
+
+
 def prepare(root, output, schemes):
     operating = conditions(root / "工况参数.xlsx")
+    sources = checked_sources(root, schemes, operating)
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         raise FileExistsError(output)
@@ -168,9 +192,7 @@ def prepare(root, output, schemes):
             sums = np.zeros(len(FIELDS))
             squares = np.zeros(len(FIELDS))
             for case, bc in operating.items():
-                source, = list((root / scheme).glob(f"case{case:03}_*/*_FSI.cgns"))
-                if not source.parent.name.endswith(f"_{int(bc['outlet_backpressure'] / 1000)}kpa"):
-                    raise ValueError(f"Wrong pressure label in directory: {source}")
+                source = sources[scheme, case]
                 with h5py.File(source, "r") as handle:
                     base, = [group for group in handle.values() if isinstance(group, h5py.Group) and "HPT_S1" in group]
                     zone = base["HPT_S1"]
