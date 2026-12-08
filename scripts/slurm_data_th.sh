@@ -58,11 +58,13 @@ if [[ ! -f "$prepared/manifest.json" ]]; then
 fi
 mkdir -p "$experiment"
 case "$stage" in
-  gate)
-    for amp in off bf16; do
-      "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --mode parity --amp "$amp" --nodes 2049 \
-        --output "$experiment/parity_$amp" "$@"
-    done
+  gate|single)
+    if [[ "$stage" == gate ]]; then
+      for amp in off bf16; do
+        "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --mode parity --amp "$amp" --nodes 2049 \
+          --output "$experiment/parity_$amp" "$@"
+      done
+    fi
     "${launch[@]}" scripts/train_data_th.py "${common[@]}" --mode capacity --nodes 100000 --updates 2 \
       --output "$experiment/ori_100k" "$@"
     ;;
@@ -75,5 +77,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, full or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full or fit' >&2; exit 2 ;;
 esac
