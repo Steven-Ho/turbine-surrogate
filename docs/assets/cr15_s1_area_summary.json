@@ -1,0 +1,171 @@
+{
+  "source_archive": "cr15_s1_fields_20261208_094646.zip",
+  "aggregation": "Pool A*RMSE^2 and A*RMSE^2/RelL2^2 within each model/span across 26 cases; not a volume metric",
+  "rows": [
+    {
+      "model": "roles",
+      "span": 0.1,
+      "cases": 26,
+      "sum_section_area_m2": 0.11996149576349874,
+      "pooled_area_rmse": 13.536680637400684,
+      "pooled_area_relative_l2": 0.019648570301850583,
+      "area_fraction_error_gt_50": 0.007708239526721518,
+      "area_fraction_error_gt_100": 0.0022116217901344782,
+      "area_fraction_error_gt_300": 0.00019930153353746481
+    },
+    {
+      "model": "roles",
+      "span": 0.3,
+      "cases": 26,
+      "sum_section_area_m2": 0.12687728649426272,
+      "pooled_area_rmse": 9.677492069692228,
+      "pooled_area_relative_l2": 0.014479656466678238,
+      "area_fraction_error_gt_50": 0.0033128076024405697,
+      "area_fraction_error_gt_100": 0.0011648018330450366,
+      "area_fraction_error_gt_300": 6.266019212683443e-05
+    },
+    {
+      "model": "roles",
+      "span": 0.5,
+      "cases": 26,
+      "sum_section_area_m2": 0.13413593487030911,
+      "pooled_area_rmse": 9.310892139084007,
+      "pooled_area_relative_l2": 0.014392554033060589,
+      "area_fraction_error_gt_50": 0.0036060832578003106,
+      "area_fraction_error_gt_100": 0.0012580972562057082,
+      "area_fraction_error_gt_300": 4.9491483024755106e-05
+    },
+    {
+      "model": "roles",
+      "span": 0.7,
+      "cases": 26,
+      "sum_section_area_m2": 0.14178583864105565,
+      "pooled_area_rmse": 9.523845950713094,
+      "pooled_area_relative_l2": 0.015249600052553372,
+      "area_fraction_error_gt_50": 0.0033860485435203633,
+      "area_fraction_error_gt_100": 0.0013178177739788393,
+      "area_fraction_error_gt_300": 8.876423466165299e-05
+    },
+    {
+      "model": "roles",
+      "span": 0.9,
+      "cases": 26,
+      "sum_section_area_m2": 0.15003512828783422,
+      "pooled_area_rmse": 11.944795011796153,
+      "pooled_area_relative_l2": 0.019988334368587497,
+      "area_fraction_error_gt_50": 0.006001466483441911,
+      "area_fraction_error_gt_100": 0.0014710497361538322,
+      "area_fraction_error_gt_300": 3.170675607249037e-05
+    },
+    {
+      "model": "regional",
+      "span": 0.1,
+      "cases": 26,
+      "sum_section_area_m2": 0.11996149576349874,
+      "pooled_area_rmse": 13.757137176825443,
+      "pooled_area_relative_l2": 0.019968564244931583,
+      "area_fraction_error_gt_50": 0.007079825696362768,
+      "area_fraction_error_gt_100": 0.0023037643200182973,
+      "area_fraction_error_gt_300": 0.0002077959566562154
+    },
+    {
+      "model": "regional",
+      "span": 0.3,
+      "cases": 26,
+      "sum_section_area_m2": 0.12687728649426272,
+      "pooled_area_rmse": 9.912211140667248,
+      "pooled_area_relative_l2": 0.014830847817641987,
+      "area_fraction_error_gt_50": 0.003411189481507943,
+      "area_fraction_error_gt_100": 0.0011737305244797673,
+      "area_fraction_error_gt_300": 5.821299483190355e-05
+    },
+    {
+      "model": "regional",
+      "span": 0.5,
+      "cases": 26,
+      "sum_section_area_m2": 0.13413593487030911,
+      "pooled_area_rmse": 9.441247259255745,
+      "pooled_area_relative_l2": 0.014594053855261557,
+      "area_fraction_error_gt_50": 0.003525161914587983,
+      "area_fraction_error_gt_100": 0.001242473796894457,
+      "area_fraction_error_gt_300": 4.887752038592261e-05
+    },
+    {
+      "model": "regional",
+      "span": 0.7,
+      "cases": 26,
+      "sum_section_area_m2": 0.14178583864105565,
+      "pooled_area_rmse": 9.472116116518439,
+      "pooled_area_relative_l2": 0.015166770144726659,
+      "area_fraction_error_gt_50": 0.003501034791364855,
+      "area_fraction_error_gt_100": 0.0013205825080257656,
+      "area_fraction_error_gt_300": 9.06894458543117e-05
+    },
+    {
+      "model": "regional",
+      "span": 0.9,
+      "cases": 26,
+      "sum_section_area_m2": 0.15003512828783422,
+      "pooled_area_rmse": 11.711037614798766,
+      "pooled_area_relative_l2": 0.01959716641570927,
+      "area_fraction_error_gt_50": 0.005855814449948533,
+      "area_fraction_error_gt_100": 0.0014830182107807603,
+      "area_fraction_error_gt_300": 4.400597419444105e-05
+    },
+    {
+      "model": "velocity",
+      "span": 0.1,
+      "cases": 26,
+      "sum_section_area_m2": 0.11996149576349874,
+      "pooled_area_rmse": 13.306404541281593,
+      "pooled_area_relative_l2": 0.019314323215387553,
+      "area_fraction_error_gt_50": 0.007268654924709632,
+      "area_fraction_error_gt_100": 0.0021713162823406534,
+      "area_fraction_error_gt_300": 0.00019886129170640433
+    },
+    {
+      "model": "velocity",
+      "span": 0.3,
+      "cases": 26,
+      "sum_section_area_m2": 0.12687728649426272,
+      "pooled_area_rmse": 9.592073058817356,
+      "pooled_area_relative_l2": 0.014351850840563068,
+      "area_fraction_error_gt_50": 0.003345026758912537,
+      "area_fraction_error_gt_100": 0.0011193944091072703,
+      "area_fraction_error_gt_300": 5.780963390032449e-05
+    },
+    {
+      "model": "velocity",
+      "span": 0.5,
+      "cases": 26,
+      "sum_section_area_m2": 0.13413593487030911,
+      "pooled_area_rmse": 9.310635840649253,
+      "pooled_area_relative_l2": 0.014392157853079582,
+      "area_fraction_error_gt_50": 0.003611373131841267,
+      "area_fraction_error_gt_100": 0.0011725582429343803,
+      "area_fraction_error_gt_300": 4.728395583067557e-05
+    },
+    {
+      "model": "velocity",
+      "span": 0.7,
+      "cases": 26,
+      "sum_section_area_m2": 0.14178583864105565,
+      "pooled_area_rmse": 9.443928273247105,
+      "pooled_area_relative_l2": 0.015121635717053591,
+      "area_fraction_error_gt_50": 0.003244585082909758,
+      "area_fraction_error_gt_100": 0.001274748352683663,
+      "area_fraction_error_gt_300": 8.938287946028522e-05
+    },
+    {
+      "model": "velocity",
+      "span": 0.9,
+      "cases": 26,
+      "sum_section_area_m2": 0.15003512828783422,
+      "pooled_area_rmse": 11.874442942114815,
+      "pooled_area_relative_l2": 0.01987060771937133,
+      "area_fraction_error_gt_50": 0.006483479189922656,
+      "area_fraction_error_gt_100": 0.0015023608973999186,
+      "area_fraction_error_gt_300": 3.3979619328646426e-05
+    }
+  ]
+}
