@@ -432,16 +432,26 @@ def parity(args, store, runtime, model):
     for instance in (reference, model):
         torch.nn.utils.clip_grad_norm_(instance.parameters(), 1., error_if_nonfinite=True)
         torch.optim.Adam(instance.parameters(), lr=1e-4, betas=(.9, .95)).step()
-    output_delta = (part - runtime.owned(full)).detach().abs().max()
+    owned_reference = runtime.owned(full.detach()).double()
+    difference = part.detach().double() - owned_reference
+    output_delta = difference.abs().max()
+    energies = runtime.sum(torch.stack((difference.square().sum(), owned_reference.square().sum())))
+    output_relative = float((energies[0] / energies[1].clamp_min(1e-30)).sqrt())
     update_delta = max((left - right).detach().abs().max() for left, right in zip(reference.parameters(), model.parameters()))
     values = torch.stack((output_delta.double(), torch.tensor((grad_delta / max(grad_reference, 1e-30))**.5,
                                                              device=runtime.device), update_delta.double()))
     dist.all_reduce(values, op=dist.ReduceOp.MAX)
     output, gradient, update = values.tolist()
-    thresholds = (.05, .05, 3e-4) if args.amp == "bf16" else (2e-5, 2e-4, 1e-5)
+    thresholds = (.05, .05, 3e-4) if args.amp == "bf16" else (3e-5, 2e-4, 1e-5)
+    output_relative_limit = 2e-5 if args.amp == "off" else None
+    passed = all(v <= t for v, t in zip(values.tolist(), thresholds))
+    passed = passed and np.isfinite(output_relative)
+    if output_relative_limit is not None:
+        passed = passed and output_relative <= output_relative_limit
     result = dict(amp=args.amp, ranks=runtime.world, nodes=len(ids), scheme=scheme, case=case,
                   output_max_abs=output, gradient_relative_l2=gradient, update_max_abs=update,
-                  thresholds=thresholds, passed=all(v <= t for v, t in zip(values.tolist(), thresholds)))
+                  output_relative_l2=output_relative, output_relative_l2_limit=output_relative_limit,
+                  thresholds=thresholds, passed=bool(passed))
     if runtime.rank == 0:
         atomic_json(result, args.output / "parity.json")
         print(json.dumps(result), flush=True)
