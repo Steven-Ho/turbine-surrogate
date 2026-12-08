@@ -35,6 +35,20 @@ sbatch --parsable scripts/slurm_data_th.sh
 
 请回传整域作业日志、`ori_full/{configuration,status}.json`。完整验证耗时、峰值显存和主存用于确定正式训练的节点规模、卡数和墙钟。采样试验的结果用对应采样节点上的插值重新对照。
 
+### ORI 单卡整域正式对照
+
+作业 2544 在 4,911,626 节点上完成了两次冻结主干更新和整域验证，峰值预留显存 33.26 GiB。提交下列两项作业。先验证整域全参数反向的容量；该作业成功后，阵列才会运行。阵列在种子 42、43、44 下各训练一次迁移模型和两种随机初始化学习率，每个任务用一张卡，保存验证报告。阵列默认最多同时跑三项。
+
+```bash
+git pull --ff-only origin master
+mkdir -p logs
+probe=$(DATA_TH_STAGE=single sbatch --parsable --gres=gpu:1 scripts/slurm_data_th.sh --nodes 0 --freeze 0)
+probe=${probe%%;*}
+DATA_TH_STAGE=ori-array sbatch --parsable --gres=gpu:1 --dependency="afterok:$probe" --kill-on-invalid-dep=yes --array=0-8%3 scripts/slurm_data_th.sh
+```
+
+探针结果保存在 `runs/data_th_<probe>/ori_100k/status.json`（该目录名固定，`validation.nodes` 为整域节点数）。正式报告按任务写入 `runs/data_th_ori_array_<array>/`。回传探针状态、两个作业的日志以及阵列各子目录中的 `report.json`，用于验证集选优。验证报告齐全后再执行锁定测试。
+
 正式阶段将 `DATA_TH_STAGE=fit`，默认每个作业输出到 `runs/data_th_<job>/fit`。如需自定义输出，给 A、B 的每个 seed 和学习率候选分别指定 `DATA_TH_FIT_OUTPUT`。A 使用 `--init transfer --seed SEED`，B 使用 `--init random --lr 0.0001 --seed SEED` 和 `--init random --lr 0.0003 --seed SEED`。三组共享同一个通过容量门槛的 `--nodes`。集群首次运行用 `sbatch scripts/slurm_data_th.sh` 后接上述参数。验证报告齐后，由下面命令选择 B 的学习率并判断预设门槛。
 
 ```bash

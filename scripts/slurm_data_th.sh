@@ -74,8 +74,24 @@ case "$stage" in
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --mode capacity --nodes 0 --updates 1 --resume \
       --output "$experiment/ori_full" "$@"
     ;;
+  ori-array)
+    task="${SLURM_ARRAY_TASK_ID:?Submit as an array with tasks 0–8}"
+    if [[ ! "$task" =~ ^[0-8]$ ]]; then
+      echo 'ORI array task must be in 0–8' >&2
+      exit 2
+    fi
+    seed=$((42 + task / 3))
+    arms=(transfer random random)
+    rates=(0.0001 0.0001 0.0003)
+    labels=(a b_lr1 b_lr3)
+    arm=$((task % 3))
+    root="${DATA_TH_RUN_ROOT:-$PWD/runs/data_th_ori_array_${SLURM_ARRAY_JOB_ID}}"
+    output="$root/${labels[$arm]}_s$seed"
+    "${launch[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 100 --freeze 10 \
+      --init "${arms[$arm]}" --lr "${rates[$arm]}" --seed "$seed" --output "$output" "$@"
+    ;;
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array or fit' >&2; exit 2 ;;
 esac
