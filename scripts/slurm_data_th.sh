@@ -57,6 +57,35 @@ if [[ ! -f "$prepared/manifest.json" ]]; then
   "${launch[@]}" scripts/prepare_data_th.py --root "$DATA_TH_ROOT" --output "$prepared" --schemes "${prepare_schemes[@]}"
 fi
 mkdir -p "$experiment"
+run_ori_task() {
+  local task="$1" root="$2" seed arm output
+  shift 2
+  if [[ ! "$task" =~ ^[0-8]$ ]]; then
+    echo 'ORI task must be in 0–8' >&2
+    return 2
+  fi
+  seed=$((42 + task / 3))
+  arm=$((task % 3))
+  local arms=(transfer random random)
+  local rates=(0.0001 0.0001 0.0003)
+  local labels=(a b_lr1 b_lr3)
+  local step=("${launch[@]}")
+  local resume=()
+  output="$root/${labels[$arm]}_s$seed"
+  if [[ "$stage" == ori-node ]]; then
+    step=(srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=8 --gres=gpu:1 --kill-on-bad-exit=1
+      --output="logs/data_th_${SLURM_JOB_ID}_${labels[$arm]}_s$seed.out"
+      --error="logs/data_th_${SLURM_JOB_ID}_${labels[$arm]}_s$seed.err" python)
+    if [[ -f "$output/report.json" ]]; then
+      printf 'Skipping completed run %s\n' "$output"
+      return 0
+    fi
+    if [[ -f "$output/last.pt" ]]; then resume=(--resume); fi
+  fi
+  "${step[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 100 --freeze 10 \
+    --init "${arms[$arm]}" --lr "${rates[$arm]}" --seed "$seed" --output "$output" "${resume[@]}" "$@"
+}
+
 case "$stage" in
   gate|single)
     if [[ "$stage" == gate ]]; then
@@ -75,23 +104,29 @@ case "$stage" in
       --output "$experiment/ori_full" "$@"
     ;;
   ori-array)
-    task="${SLURM_ARRAY_TASK_ID:?Submit as an array with tasks 0–8}"
-    if [[ ! "$task" =~ ^[0-8]$ ]]; then
-      echo 'ORI array task must be in 0–8' >&2
+    run_ori_task "${SLURM_ARRAY_TASK_ID:?Submit as an array with tasks 0–8}" \
+      "${DATA_TH_RUN_ROOT:-$PWD/runs/data_th_ori_array_${SLURM_ARRAY_JOB_ID}}" "$@"
+    ;;
+  ori-node)
+    seed="${DATA_TH_ORI_SEED:-42}"
+    if [[ ! "$seed" =~ ^4[234]$ ]]; then
+      echo 'DATA_TH_ORI_SEED must be 42, 43 or 44' >&2
       exit 2
     fi
-    seed=$((42 + task / 3))
-    arms=(transfer random random)
-    rates=(0.0001 0.0001 0.0003)
-    labels=(a b_lr1 b_lr3)
-    arm=$((task % 3))
-    root="${DATA_TH_RUN_ROOT:-$PWD/runs/data_th_ori_array_${SLURM_ARRAY_JOB_ID}}"
-    output="$root/${labels[$arm]}_s$seed"
-    "${launch[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 100 --freeze 10 \
-      --init "${arms[$arm]}" --lr "${rates[$arm]}" --seed "$seed" --output "$output" "$@"
+    root="${DATA_TH_RUN_ROOT:-$PWD/runs/data_th_ori_node_${SLURM_JOB_ID}}"
+    pids=()
+    for arm in 0 1 2; do
+      run_ori_task "$(((seed - 42) * 3 + arm))" "$root" "$@" &
+      pids+=("$!")
+    done
+    result=0
+    for pid in "${pids[@]}"; do
+      wait "$pid" || result=1
+    done
+    exit "$result"
     ;;
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node or fit' >&2; exit 2 ;;
 esac
