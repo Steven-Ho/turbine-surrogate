@@ -128,6 +128,32 @@ case "$stage" in
     done
     exit "$result"
     ;;
+  ori-scale)
+    mkdir -p "$experiment"
+    result=0
+    for cards in 1 2 4; do
+      step=(srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=128G \
+        --gres="gpu:$cards" --kill-on-bad-exit=1 python)
+      if ((cards > 1)); then
+        step+=(-m torch.distributed.run --standalone --nproc_per_node="$cards")
+        for amp in off bf16; do
+          parity_log="$experiment/parity_${cards}gpu_$amp"
+          parity_status=0
+          "${step[@]}" scripts/train_data_th.py "${common[@]}" --mode parity --amp "$amp" \
+            --roles --nodes 2049 --output "$parity_log" >"$parity_log.out" 2>"$parity_log.err" || parity_status=$?
+          printf 'Parity GPUs=%s amp=%s exit=%s\n' "$cards" "$amp" "$parity_status"
+        done
+      fi
+      name="$experiment/fit_${cards}gpu"
+      fit_status=0
+      "${step[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 2 \
+        --init random --lr 0.001 --roles --no-early-stop --output "$name" \
+        >"$name.out" 2>"$name.err" || fit_status=$?
+      printf 'Timing GPUs=%s exit=%s\n' "$cards" "$fit_status"
+      if ((fit_status)); then result=1; fi
+    done
+    exit "$result"
+    ;;
   ori-baseline)
     case "${DATA_TH_BASELINE_ARM:-both}" in
       both) labels=(a b) ;;
@@ -168,5 +194,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-baseline or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
 esac

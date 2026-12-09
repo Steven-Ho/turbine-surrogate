@@ -377,6 +377,8 @@ def run(args, runtime):
 
     while status["epoch"] < args.epochs and status["state"] != "complete":
         epoch = status["epoch"]
+        epoch_started = time.perf_counter()
+        starting_position = status["position"]
         adapting = args.init == "transfer" and epoch < args.freeze
         for param in backbone:
             param.requires_grad_(not adapting)
@@ -434,6 +436,10 @@ def run(args, runtime):
         status["history"].append(dict(epoch=epoch + 1, validation=validation, learning_rates=[g["lr"] for g in optimizer.param_groups]))
         status.update(epoch=epoch + 1, position=0)
         save()
+        runtime.sync()
+        if runtime.rank == 0:
+            print(json.dumps(dict(epoch=epoch + 1, epoch_wall_seconds=time.perf_counter() - epoch_started,
+                                  starting_position=starting_position, validation_velocity_l2=score)), flush=True)
         if not args.no_early_stop and epoch + 1 - status["best_epoch"] >= 20:
             break
     status.update(state="complete", capacity=runtime.capacity(), samples=store.sample_info)
