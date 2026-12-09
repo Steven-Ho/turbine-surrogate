@@ -1,5 +1,6 @@
 """Run Data_TH GeoTransolver parity, capacity, or fine-tuning experiments."""
 import argparse
+import os
 from pathlib import Path
 
 import torch
@@ -55,7 +56,9 @@ def main():
         parser.error("Velocity diagnostics require an existing fit best.pt and no --resume or --test")
     if args.resume and not (args.output / "last.pt").is_file():
         parser.error("Resume expects a Data_TH last.pt in the run output directory")
-    if not args.resume and not args.diagnose_velocity and args.output.exists():
+    # Only rank zero owns and creates the output directory.
+    if (os.environ.get("RANK", "0") == "0" and not args.resume
+            and not args.diagnose_velocity and args.output.exists()):
         parser.error("Use a new output directory or --resume")
     torch.set_num_threads(args.threads)
     try:
