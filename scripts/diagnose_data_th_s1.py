@@ -14,10 +14,28 @@ from tfai.benchmarks.data_th_velocity_plots import velocity_response_metrics
 from tfai.benchmarks.fann_training import atomic_json
 
 
+
+def thermal_response_metrics(high, low):
+    actual_change = high[0].astype(np.float64) - low[0]
+    predicted_change = high[1].astype(np.float64) - low[1]
+    fields = {}
+    for i, (name, unit) in enumerate((("static_pressure", "Pa"), ("static_temperature", "K"))):
+        actual, predicted = actual_change[:, i], predicted_change[:, i]
+        cfd_rms = float(np.sqrt(np.mean(actual**2)))
+        model_rms = float(np.sqrt(np.mean(predicted**2)))
+        rmse = float(np.sqrt(np.mean((predicted - actual)**2)))
+        fields[name] = dict(unit=unit, cfd_rms=cfd_rms, predicted_rms=model_rms, rmse=rmse,
+                            relative_l2=rmse / cfd_rms if cfd_rms else None,
+                            amplitude_ratio=model_rms / cfd_rms if cfd_rms else None,
+                            cfd_mean_change=float(actual.mean()), predicted_mean_change=float(predicted.mean()))
+    return fields
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("prepared", "source", "raw", "checkpoint", "output"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--thermal-response-only", action="store_true")
     args = parser.parse_args()
     weights = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     config = weights["settings"]
@@ -33,6 +51,24 @@ def main():
     model.load_state_dict(weights["model"], strict=True)
     model.to(runtime.device).eval()
     args.output.mkdir(parents=True)
+    if args.thermal_response_only:
+        ids, _, _ = store.geometry("ORI")
+        endpoints = {}
+        with torch.no_grad():
+            for case in (1, 5):
+                actual = store.target("ORI", case, ids)[:, 3:].copy()
+                output = store.forward(model, "ORI", case)[:, 3:].cpu().numpy()
+                predicted = output * store.scale[3:] + store.mean[3:]
+                if not np.isfinite(predicted).all():
+                    raise ValueError(f"Non-finite pressure or temperature for case{case:03}")
+                endpoints[case] = (actual, predicted)
+        report = dict(best_epoch=weights["epoch"], nodes=len(ids), high_case=1, low_case=5,
+                      high_backpressure_pa=store.operating("ORI", 1)["outlet_backpressure"],
+                      low_backpressure_pa=store.operating("ORI", 5)["outlet_backpressure"],
+                      fields=thermal_response_metrics(endpoints[1], endpoints[5]))
+        atomic_json(report, args.output / "metrics.json")
+        print(json.dumps(report), flush=True)
+        return
     radii = (0.330, 0.360, 0.390)
     mesh = args.prepared / "ORI" / "xyz.npy"
     cgns = args.raw / store.members["ORI"]["cases"]["1"]["source"]

@@ -128,7 +128,13 @@ case "$stage" in
     done
     exit "$result"
     ;;
-  ori-s1)
+  ori-s1|ori-thermal-response)
+    diagnostic=s1_velocity
+    diagnostic_flags=()
+    if [[ "$stage" == ori-thermal-response ]]; then
+      diagnostic=thermal_response
+      diagnostic_flags=(--thermal-response-only)
+    fi
     root="${DATA_TH_RUN_ROOT:?Set DATA_TH_RUN_ROOT to the existing A/B experiment directory}"
     pids=()
     for arm in a b; do
@@ -136,7 +142,7 @@ case "$stage" in
       srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=8 --mem=48G --gres=gpu:1 \
         --kill-on-bad-exit=1 --output="logs/data_th_${SLURM_JOB_ID}_s1_$arm.out" \
         --error="logs/data_th_${SLURM_JOB_ID}_s1_$arm.err" python scripts/diagnose_data_th_s1.py \
-        "${common[@]}" --raw "$DATA_TH_ROOT" --checkpoint "$run/best.pt" --output "$run/s1_velocity" &
+        "${common[@]}" --raw "$DATA_TH_ROOT" --checkpoint "$run/best.pt" --output "$run/$diagnostic" "${diagnostic_flags[@]}" &
       pids+=("$!")
     done
     result=0
@@ -211,5 +217,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-s1, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
 esac
