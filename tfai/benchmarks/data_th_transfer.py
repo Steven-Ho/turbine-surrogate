@@ -217,7 +217,7 @@ def accumulate(truth, prediction):
     return stat
 
 
-def evaluate(model, store, split, output=None, fixed_pressure=False):
+def evaluate(model, store, split, output=None, fixed_pressure=False, velocity_plots=None):
     runtime = store.runtime
     model.eval()
     rows, combined = [], np.zeros((3, 5))
@@ -242,6 +242,10 @@ def evaluate(model, store, split, output=None, fixed_pressure=False):
             role_combined += by_role
             rows.append(dict(scheme=scheme, case=case, **metrics(result, store.mean, store.scale),
                              by_role={str(i): metrics(stat, store.mean, store.scale) for i, stat in enumerate(by_role) if stat[2, 0]}))
+            if velocity_plots is not None:
+                from .data_th_velocity_plots import plot_velocity
+                plot_velocity(store.root / scheme / "xyz.npy", owned, truth[:, :3], prediction[:, :3],
+                              velocity_plots / f"{scheme}_case{case:03}.png", scheme, case)
             if output is not None:
                 np.savez(output / f"{scheme}_case{case:03}_rank{runtime.rank:02}.npz", prediction=prediction,
                          original_node_ids=owned + 1, fields=FIELDS)
@@ -288,7 +292,7 @@ def run(args, runtime):
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=8, factor=.5, min_lr=1e-7)
     normalization = dict(origin=store.origin.tolist(), length=store.length, mean=store.mean.tolist(), scale=store.scale.tolist())
     settings = {key: value for key, value in vars(args).items()
-                if key not in {"output", "prepared", "source", "resume", "updates", "test", "stop_file"}}
+                if key not in {"output", "prepared", "source", "resume", "updates", "test", "stop_file", "diagnose_velocity"}}
     settings.update(normalization=normalization, manifest_sha256=store.manifest_hash,
                     source_sha256=digest, source_epoch=source["completed_epochs"], modified_parameters=modified,
                     world_size=runtime.world, torch=str(torch.__version__))
@@ -296,6 +300,26 @@ def run(args, runtime):
     root = args.output
     last = root / "last.pt"
     best = root / "best.pt"
+    if args.diagnose_velocity:
+        if runtime.world != 1:
+            raise ValueError("Velocity diagnostics use one GPU")
+        saved = torch.load(best, map_location="cpu", weights_only=True)
+        differences = [key for key in settings if settings[key] != saved["settings"].get(key)]
+        if differences:
+            raise ValueError(f"Best checkpoint settings differ: {differences}")
+        model.load_state_dict(saved["model"])
+        destination = root / "velocity_diagnostics"
+        destination.mkdir(exist_ok=True)
+        results = {}
+        for split in ("train", "validation"):
+            report = evaluate(model, store, split, velocity_plots=destination)
+            speed_metrics = ("nodes", "velocity_vector_relative_l2")
+            results[split] = {k: report[k] for k in speed_metrics}
+            results[split]["cases"] = [
+                {k: row[k] for k in ("scheme", "case", *speed_metrics)} for row in report["cases"]
+            ]
+        atomic_json(dict(best_epoch=saved["epoch"], **results), destination / "metrics.json")
+        return
     if runtime.rank == 0:
         root.mkdir(parents=True, exist_ok=args.resume)
     runtime.sync()

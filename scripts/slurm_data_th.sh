@@ -76,11 +76,14 @@ run_ori_task() {
     step=(srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=8 --gres=gpu:1 --kill-on-bad-exit=1
       --output="logs/data_th_${SLURM_JOB_ID}_${labels[$arm]}_s$seed.out"
       --error="logs/data_th_${SLURM_JOB_ID}_${labels[$arm]}_s$seed.err" python)
-    if [[ -f "$output/report.json" ]]; then
+    if [[ " $* " == *" --diagnose-velocity "* ]]; then
+      :
+    elif [[ -f "$output/report.json" ]]; then
       printf 'Skipping completed run %s\n' "$output"
       return 0
+    elif [[ -f "$output/last.pt" ]]; then
+      resume=(--resume)
     fi
-    if [[ -f "$output/last.pt" ]]; then resume=(--resume); fi
   fi
   "${step[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 100 --freeze 10 \
     --init "${arms[$arm]}" --lr "${rates[$arm]}" --seed "$seed" --output "$output" "${resume[@]}" "$@"

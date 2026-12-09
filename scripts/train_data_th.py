@@ -34,6 +34,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--diagnose-velocity", action="store_true", help="evaluate and plot train/validation with an existing best.pt")
     parser.add_argument("--test", action="store_true", help="evaluate the locked test split after model selection")
     parser.add_argument("--stop-file", type=Path)
     args = parser.parse_args()
@@ -46,9 +47,12 @@ def main():
         parser.error("Capacity mode requires an update budget from 1 to 4")
     if args.mode != "fit" and args.test:
         parser.error("Only a model selected in fit mode can evaluate the test split")
+    if args.diagnose_velocity and (args.resume or args.test or args.mode != "fit"
+                                   or not (args.output / "best.pt").is_file()):
+        parser.error("Velocity diagnostics require an existing fit best.pt and no --resume or --test")
     if args.resume and not (args.output / "last.pt").is_file():
         parser.error("Resume expects a Data_TH last.pt in the run output directory")
-    if not args.resume and args.output.exists():
+    if not args.resume and not args.diagnose_velocity and args.output.exists():
         parser.error("Use a new output directory or --resume")
     torch.set_num_threads(args.threads)
     try:
