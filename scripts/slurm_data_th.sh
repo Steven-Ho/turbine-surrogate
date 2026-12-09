@@ -143,11 +143,19 @@ case "$stage" in
       if [[ "$label" == b ]]; then init=random; lr_flags=(); fi
       for seed in 42 43 44; do
         name="${label}_s$seed"
-        srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=4 --gres=gpu:1 --kill-on-bad-exit=1 \
+        output="$root/$name"
+        resume=()
+        if [[ -f "$output/report.json" ]]; then
+          printf 'Skipping completed run %s\n' "$output"
+          continue
+        elif [[ -f "$output/last.pt" ]]; then
+          resume=(--resume)
+        fi
+        srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=4 --mem=32G --gres=gpu:1 --kill-on-bad-exit=1 \
           --output="logs/data_th_${SLURM_JOB_ID}_$name.out" --error="logs/data_th_${SLURM_JOB_ID}_$name.err" \
           python scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 400 --freeze 10 \
           --init "$init" --lr 0.001 --roles --no-early-stop "${lr_flags[@]}" --seed "$seed" \
-          --output "$root/$name" "$@" &
+          --output "$output" "${resume[@]}" "$@" &
         pids+=("$!")
       done
     done
