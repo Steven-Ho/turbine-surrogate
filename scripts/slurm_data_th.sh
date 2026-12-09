@@ -128,6 +128,23 @@ case "$stage" in
     done
     exit "$result"
     ;;
+  ori-s1)
+    root="${DATA_TH_RUN_ROOT:?Set DATA_TH_RUN_ROOT to the existing A/B experiment directory}"
+    pids=()
+    for arm in a b; do
+      run="$root/${arm}_s42"
+      srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=8 --mem=48G --gres=gpu:1 \
+        --kill-on-bad-exit=1 --output="logs/data_th_${SLURM_JOB_ID}_s1_$arm.out" \
+        --error="logs/data_th_${SLURM_JOB_ID}_s1_$arm.err" python scripts/diagnose_data_th_s1.py \
+        "${common[@]}" --raw "$DATA_TH_ROOT" --checkpoint "$run/best.pt" --output "$run/s1_velocity" &
+      pids+=("$!")
+    done
+    result=0
+    for pid in "${pids[@]}"; do
+      wait "$pid" || result=1
+    done
+    exit "$result"
+    ;;
   ori-scale)
     mkdir -p "$experiment"
     result=0
@@ -194,5 +211,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-s1, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
 esac

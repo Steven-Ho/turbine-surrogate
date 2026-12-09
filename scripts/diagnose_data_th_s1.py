@@ -1,0 +1,78 @@
+"""Evaluate existing ORI best weights and draw native-cell S1 sections."""
+import argparse
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+
+from tfai.benchmarks.cr15 import CR15GeoTransolver
+from tfai.benchmarks.data_th_s1 import build_sections, plot_section
+from tfai.benchmarks.data_th_transfer import CaseStore, Runtime, source_checkpoint
+from tfai.benchmarks.data_th_velocity_plots import velocity_response_metrics
+from tfai.benchmarks.fann_training import atomic_json
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("prepared", "source", "raw", "checkpoint", "output"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    args = parser.parse_args()
+    weights = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+    config = weights["settings"]
+    if config["schemes"] != ["ORI"] or config["nodes"] != 0 or config["device"] != "cuda":
+        raise ValueError("Select a whole-domain ORI GPU best.pt")
+    torch.set_num_threads(config["threads"])
+    source, digest = source_checkpoint(args.source, config["source_member"])
+    runtime = Runtime(SimpleNamespace(**config))
+    store = CaseStore(SimpleNamespace(prepared=args.prepared, **config), source["normalization"], runtime)
+    if store.manifest_hash != config["manifest_sha256"] or digest != config["source_sha256"]:
+        raise ValueError("Dataset manifest or CR15 source differs from the trained model")
+    model = CR15GeoTransolver(scale="base", amp="off", chunk=config["chunk"], point_types=True)
+    model.load_state_dict(weights["model"], strict=True)
+    model.to(runtime.device).eval()
+    args.output.mkdir(parents=True)
+    radii = (0.330, 0.360, 0.390)
+    mesh = args.prepared / "ORI" / "xyz.npy"
+    cgns = args.raw / store.members["ORI"]["cases"]["1"]["source"]
+    sections = build_sections(mesh, cgns, radii)
+    ids, _, _ = store.geometry("ORI")
+    endpoint_velocity = {}
+    metrics = {}
+    with torch.no_grad():
+        for case in (1, 5, 6):
+            target = store.target("ORI", case, ids)[:, :3].copy()
+            out = store.forward(model, "ORI", case)[:, :3].cpu().numpy()
+            predicted = (out * store.scale[:3] + store.mean[:3]).astype(np.float32)
+            if not np.isfinite(predicted).all():
+                raise ValueError(f"Non-finite velocity prediction for ORI case{case:03}")
+            name = f"case{case:03}"
+            metrics[name] = velocity_response_metrics(target, predicted)
+            for radius, section in sections.items():
+                mm = round(radius * 1000)
+                plot_section(section, section.interpolate(target), section.interpolate(predicted),
+                             args.output / f"{name}_r{mm}.png", f"ORI {name} | S1 r = {mm} mm")
+            if case in (1, 5):
+                endpoint_velocity[case] = (target, predicted)
+            print(json.dumps(dict(case=case, **metrics[name])), flush=True)
+    actual_high, predicted_high = endpoint_velocity[1]
+    actual_low, predicted_low = endpoint_velocity[5]
+    fields = {
+        "endpoint_mean": ((actual_high + actual_low) / 2, (predicted_high + predicted_low) / 2),
+        "case001_minus_case005": (actual_high - actual_low, predicted_high - predicted_low),
+    }
+    for name, (target, predicted) in fields.items():
+        metrics[name] = velocity_response_metrics(target, predicted)
+        for radius, section in sections.items():
+            mm = round(radius * 1000)
+            plot_section(section, section.interpolate(target), section.interpolate(predicted),
+                         args.output / f"{name}_r{mm}.png", f"ORI {name.replace('_', ' ')} | S1 r = {mm} mm",
+                         response=name == "case001_minus_case005")
+    atomic_json(dict(best_epoch=weights["epoch"], fields=metrics,
+                     sections={str(round(1000*r)): len(section.triangles) for r, section in sections.items()}),
+                args.output / "metrics.json")
+
+
+if __name__ == "__main__":
+    main()
