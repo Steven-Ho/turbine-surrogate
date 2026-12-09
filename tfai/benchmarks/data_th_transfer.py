@@ -217,7 +217,7 @@ def accumulate(truth, prediction):
     return stat
 
 
-def evaluate(model, store, split, output=None, fixed_pressure=False, velocity_plots=None):
+def evaluate(model, store, split, output=None, fixed_pressure=False, velocity_plots=None, velocity_pairs=None):
     runtime = store.runtime
     model.eval()
     rows, combined = [], np.zeros((3, 5))
@@ -242,6 +242,8 @@ def evaluate(model, store, split, output=None, fixed_pressure=False, velocity_pl
             role_combined += by_role
             rows.append(dict(scheme=scheme, case=case, **metrics(result, store.mean, store.scale),
                              by_role={str(i): metrics(stat, store.mean, store.scale) for i, stat in enumerate(by_role) if stat[2, 0]}))
+            if velocity_pairs is not None and case in (1, 5):
+                velocity_pairs.setdefault(scheme, {})[case] = (owned, truth[:, :3].copy(), prediction[:, :3].copy())
             if velocity_plots is not None:
                 from .data_th_velocity_plots import plot_velocity
                 plot_velocity(store.root / scheme / "xyz.npy", owned, truth[:, :3], prediction[:, :3],
@@ -311,14 +313,34 @@ def run(args, runtime):
         destination = root / "velocity_diagnostics"
         destination.mkdir(exist_ok=True)
         results = {}
+        velocity_pairs = {}
         for split in ("train", "validation"):
-            report = evaluate(model, store, split, velocity_plots=destination)
+            report = evaluate(model, store, split, velocity_plots=destination,
+                              velocity_pairs=velocity_pairs if split == "train" else None)
             speed_metrics = ("nodes", "velocity_vector_relative_l2")
             results[split] = {k: report[k] for k in speed_metrics}
             results[split]["cases"] = [
                 {k: row[k] for k in ("scheme", "case", *speed_metrics)} for row in report["cases"]
             ]
-        atomic_json(dict(best_epoch=saved["epoch"], **results), destination / "metrics.json")
+        from .data_th_velocity_plots import plot_velocity, velocity_response_metrics
+        response = {}
+        for scheme, pairs in velocity_pairs.items():
+            ids, truth_high, predicted_high = pairs[1]
+            low_ids, truth_low, predicted_low = pairs[5]
+            if not np.array_equal(ids, low_ids):
+                raise ValueError(f"Unmatched mesh nodes for velocity response: {scheme}")
+            actual = truth_high - truth_low
+            predicted = predicted_high - predicted_low
+            response[scheme] = dict(
+                high_case=1, low_case=5,
+                high_backpressure_pa=store.operating(scheme, 1)["outlet_backpressure"],
+                low_backpressure_pa=store.operating(scheme, 5)["outlet_backpressure"],
+                **velocity_response_metrics(actual, predicted),
+            )
+            plot_velocity(store.root / scheme / "xyz.npy", ids, actual, predicted,
+                          destination / f"{scheme}_case001_minus_case005.png", scheme, "001 − 005")
+        atomic_json(dict(best_epoch=saved["epoch"], backpressure_response=response, **results),
+                    destination / "metrics.json")
         return
     if runtime.rank == 0:
         root.mkdir(parents=True, exist_ok=args.resume)
