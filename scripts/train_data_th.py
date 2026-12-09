@@ -35,6 +35,9 @@ def main():
     parser.add_argument("--equal-unfreeze-lr", action="store_true",
                         help="use the adapter's current learning rate for both groups at unfreeze")
     parser.add_argument("--no-early-stop", action="store_true", help="use the full epoch budget")
+    parser.add_argument("--train-case", type=int, choices=range(1, 6), help="single training case diagnostic")
+    parser.add_argument("--wall-features", type=Path, help="ORI nearest-wall-vertex distance cache")
+    parser.add_argument("--velocity-weight", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
@@ -47,6 +50,10 @@ def main():
         parser.error("Include both the held-out scheme and another scheme in --schemes")
     if min(args.nodes, args.freeze, args.updates) < 0 or min(args.threads, args.epochs, args.chunk, args.lr) <= 0:
         parser.error("Invalid budget, dimensions or learning rate")
+    if (args.train_case or args.wall_features) and args.schemes != ["ORI"]:
+        parser.error("Single-case and wall-feature diagnostics require --schemes ORI")
+    if not 0 < args.velocity_weight < float("inf"):
+        parser.error("--velocity-weight must be finite and positive")
     if args.mode == "capacity" and not 1 <= args.updates < 5:
         parser.error("Capacity mode requires an update budget from 1 to 4")
     if args.mode != "fit" and args.test:

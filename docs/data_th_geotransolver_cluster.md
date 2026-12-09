@@ -59,3 +59,31 @@ PYTHONPATH="$PWD" python scripts/compare_data_th_transfer.py \
 ```
 
 选定配置后对同一输出目录和参数加 `--resume --test`，从目标验证最佳检查点导出 `case007` 预测。使用指标和预测节点 ID 对齐后再做残差图。扩展固定几何试验使用 `--schemes ORI TLW GE_E3`，单独的跨几何试验增加 `--holdout-scheme X`。该方案的七档数据均从训练和选优中排除，仅在锁定测试时评估。
+
+## ORI 内部速度误差与单工况拟合
+
+分区诊断用 A 的原始最佳权重在 `case006` 上进行整域推理。以已命名的固壁和 FSI 面连接提取壁面顶点，计算内部节点到最近壁面顶点的距离。这是壁距代理，受表面网格分辨率影响。下游定义为轴向坐标大于 FSI 顶点的最大 X，表示整个几何下游区域；壁距分箱与下游统计可以重叠。报告包含整域和内部误差占比、节点占比与速度矢量 RMSE。
+
+单工况拟合和分区诊断可以同时提交，各用一台独占节点、8 张卡。单工况只对 `case001` 更新，每轮一步，共 400 步，每轮也记录该工况整域训练相对 L2。验证仍为 `case006`。输入、归一化和两阶段 LR 策略沿用 A，以减少对照变量。归一化沿用原五工况训练缓存；其余四个工况不参与优化。若训练误差到第 400 轮仍在下降，先保留曲线，再决定是否追加预算。
+
+```bash
+git pull --ff-only origin master
+mkdir -p logs runs
+root="$PWD/runs/data_th_ori_8gpu.JCWEFqfK"
+fit_root=$(mktemp -d "$PWD/runs/data_th_ori_single_case.XXXXXXXX")
+
+DATA_TH_STAGE=ori-interior DATA_TH_GPUS=8 DATA_TH_RUN_ROOT="$root" \
+  sbatch --parsable --exclusive --gres=gpu:8 --time=02:00:00 scripts/slurm_data_th.sh
+
+DATA_TH_STAGE=fit DATA_TH_GPUS=8 DATA_TH_RUN_ROOT="$fit_root" DATA_TH_FIT_OUTPUT="$fit_root/a_case001" \
+  sbatch --parsable --exclusive --gres=gpu:8 --time=08:00:00 scripts/slurm_data_th.sh \
+  --nodes 0 --epochs 400 --freeze 10 --init transfer --lr 1e-3 --roles \
+  --no-early-stop --equal-unfreeze-lr --seed 42 --train-case 1
+```
+
+回传 `$root/interior_<job>/case006_metrics.json`，以及 `$fit_root/a_case001/{report,status}.json`。壁距缓存保留在集群，后续不需要回传。根据分区结果，只选一个五工况 A 对照改动：
+
+- 近壁误差占优时，传入 `--wall-features "$root/interior_<job>/wall_vertices.npz"`。新增通道取 `log1p(距最近壁面顶点的毫米值)`，原始节点类型保留，新增投影权重从零开始。
+- 误差在主流或下游广泛分布时，可先传入 `--velocity-weight 2`。令三个速度通道相对静压和静温各有两倍权重，保持平均权重为一。
+
+第三步使用不同的新输出目录，其他参数同原 8 卡 A 配置。保留原五个训练工况，去掉 `--train-case`。两个候选开关可独立运行，便于分别归因。

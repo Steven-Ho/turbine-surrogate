@@ -128,6 +128,16 @@ case "$stage" in
     done
     exit "$result"
     ;;
+  ori-interior)
+    root="${DATA_TH_RUN_ROOT:?Set DATA_TH_RUN_ROOT to the existing ORI A/B directory}"
+    diagnostic="$root/interior_${SLURM_JOB_ID}"
+    mkdir "$diagnostic"
+    wall="$diagnostic/wall_vertices.npz"
+    "${launch[@]}" scripts/diagnose_data_th_interior.py prepare --prepared "$prepared" \
+      --raw "$DATA_TH_ROOT" --output "$wall"
+    "${parallel[@]}" scripts/diagnose_data_th_interior.py evaluate "${common[@]}" \
+      --checkpoint "$root/a_s42/best.pt" --wall-cache "$wall" --output "$diagnostic/case006_metrics.json"
+    ;;
   ori-s1|ori-thermal-response)
     diagnostic=s1_velocity
     diagnostic_flags=()
@@ -217,5 +227,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-interior, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
 esac

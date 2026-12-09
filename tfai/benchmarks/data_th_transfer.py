@@ -103,6 +103,21 @@ class CaseStore:
             self.splits["train"] = [pair for pair in self.splits["train"] if pair[0] != args.holdout_scheme]
             self.splits["validation"] = [pair for pair in self.splits["validation"] if pair[0] != args.holdout_scheme]
             self.splits["test"] = [(args.holdout_scheme, case) for cases in manifest["splits"].values() for case in cases]
+        train_case = getattr(args, "train_case", None)
+        if train_case is not None:
+            self.splits["train"] = [pair for pair in self.splits["train"] if pair[1] == train_case]
+        self.wall_distance = None
+        self.wall_hash = None
+        wall_features = getattr(args, "wall_features", None)
+        if wall_features is not None:
+            self.wall_hash = hashlib.sha256(wall_features.read_bytes()).hexdigest()
+            with np.load(wall_features) as wall:
+                if str(wall["manifest_sha256"]) != self.manifest_hash:
+                    raise ValueError("Wall features do not match the prepared ORI mesh")
+                self.wall_distance = wall["distance"]
+            if (self.wall_distance.shape != (self.members["ORI"]["nodes"],)
+                    or not np.isfinite(self.wall_distance).all() or (self.wall_distance < 0).any()):
+                raise ValueError("Invalid ORI wall-distance features")
         train_schemes = sorted({scheme for scheme, case in self.splits["train"]})
         statistics = [self.members[scheme]["statistics"] for scheme in train_schemes]
         if any(row["source_split"] != "train" for row in statistics):
@@ -137,7 +152,12 @@ class CaseStore:
             features = torch.zeros((len(owners), 5), device=self.runtime.device)
             if self.use_roles:
                 features.scatter_(1, owners.long().to(self.runtime.device)[:, None], 1)
-            self.geometry_cache[scheme] = (ids, geometry, torch.cat((self.runtime.owned(geometry), features), dim=1))
+            parts = [self.runtime.owned(geometry), features]
+            if self.wall_distance is not None:
+                owned = self.runtime.owned(torch.from_numpy(ids)).numpy()
+                scaled = np.log1p(self.wall_distance[owned] * 1000)
+                parts.append(torch.as_tensor(scaled, device=self.runtime.device, dtype=geometry.dtype)[:, None])
+            self.geometry_cache[scheme] = (ids, geometry, torch.cat(parts, dim=1))
             self.sample_info[scheme] = dict(nodes=len(ids), original_nodes=len(xyz),
                                           sha256=hashlib.sha256(ids.astype("<i8").tobytes()).hexdigest(),
                                           role_counts=np.bincount(roles[ids], minlength=5).tolist())
@@ -284,6 +304,16 @@ def run(args, runtime):
     torch.manual_seed(args.seed)
     model = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True)
     modified = warm_start(model, source, args, store)
+    if store.wall_distance is not None:
+        layers = model.net.model.preprocess[0].layers
+        previous = layers[0]
+        expanded = torch.nn.Linear(previous.in_features + 1, previous.out_features)
+        with torch.no_grad():
+            expanded.weight[:, :-1].copy_(previous.weight)
+            expanded.weight[:, -1].zero_()
+            expanded.bias.copy_(previous.bias)
+        layers[0] = expanded
+        modified.append(f"{ROLE_WEIGHT}[:, -1] (wall distance)")
     model.to(runtime.device)
     if runtime.domain:
         runtime.domain.attach(model.net)
@@ -298,6 +328,13 @@ def run(args, runtime):
     for option in ("equal_unfreeze_lr", "no_early_stop"):
         if not settings[option]:
             del settings[option]
+    settings.pop("wall_features", None)
+    if store.wall_hash is not None:
+        settings["wall_features_sha256"] = store.wall_hash
+    if settings["train_case"] is None:
+        del settings["train_case"]
+    if settings["velocity_weight"] == 1.0:
+        del settings["velocity_weight"]
     settings.update(normalization=normalization, manifest_sha256=store.manifest_hash,
                     source_sha256=digest, source_epoch=source["completed_epochs"], modified_parameters=modified,
                     world_size=runtime.world, torch=str(torch.__version__))
@@ -367,6 +404,8 @@ def run(args, runtime):
         initial = evaluate(model, store, "validation")
         if runtime.rank == 0:
             atomic_json(dict(model=initial, interpolation=baseline(store, "validation")), root / "initial_validation.json")
+    loss_weights = torch.tensor([args.velocity_weight] * 3 + [1., 1.], device=runtime.device)
+    loss_weights /= loss_weights.mean()
     start_steps = status["steps"]
 
     def save():
@@ -410,7 +449,7 @@ def run(args, runtime):
             started = time.perf_counter()
             setup_seconds = started - loading_started
             predicted = store.forward(model, scheme, case)
-            loss = (predicted - (truth - mean) / scale).square().sum() / (len(ids) * len(FIELDS))
+            loss = ((predicted - (truth - mean) / scale).square() * loss_weights).sum() / (len(ids) * len(FIELDS))
             loss.backward()
             for param in model.parameters():
                 if runtime.domain and param.grad is not None:
@@ -433,7 +472,10 @@ def run(args, runtime):
             status.update(best=score, best_epoch=epoch + 1)
             if runtime.rank == 0:
                 atomic_torch_save(dict(settings=settings, model=model.state_dict(), epoch=epoch + 1), best)
-        status["history"].append(dict(epoch=epoch + 1, validation=validation, learning_rates=[g["lr"] for g in optimizer.param_groups]))
+        history = dict(epoch=epoch + 1, validation=validation, learning_rates=[g["lr"] for g in optimizer.param_groups])
+        if args.train_case is not None:
+            history["training_velocity_l2"] = evaluate(model, store, "train")["velocity_vector_relative_l2"]
+        status["history"].append(history)
         status.update(epoch=epoch + 1, position=0)
         save()
         runtime.sync()
@@ -449,6 +491,12 @@ def run(args, runtime):
         report = dict(fields=FIELDS, units=UNITS, settings=settings, best_epoch=status["best_epoch"],
                       samples=store.sample_info, validation=evaluate(model, store, "validation"),
                       validation_fixed_backpressure=evaluate(model, store, "validation", fixed_pressure=True))
+        if args.train_case is not None or args.wall_features is not None or args.velocity_weight != 1:
+            report["train"] = evaluate(model, store, "train")
+        if args.train_case is not None:
+            fitted = min(status["history"], key=lambda row: row["training_velocity_l2"])
+            report["single_case_best_fit"] = dict(epoch=fitted["epoch"],
+                                                  velocity_vector_relative_l2=fitted["training_velocity_l2"])
         if args.test:
             report["test"] = evaluate(model, store, "test", root)
         if runtime.rank == 0:
