@@ -128,8 +128,37 @@ case "$stage" in
     done
     exit "$result"
     ;;
+  ori-baseline)
+    case "${DATA_TH_BASELINE_ARM:-both}" in
+      both) labels=(a b) ;;
+      a) labels=(a) ;;
+      b) labels=(b) ;;
+      *) echo 'DATA_TH_BASELINE_ARM must be both, a or b' >&2; exit 2 ;;
+    esac
+    root="${DATA_TH_RUN_ROOT:-$PWD/runs/data_th_ori_baseline_${SLURM_JOB_ID}}"
+    pids=()
+    for label in "${labels[@]}"; do
+      init=transfer
+      lr_flags=(--equal-unfreeze-lr)
+      if [[ "$label" == b ]]; then init=random; lr_flags=(); fi
+      for seed in 42 43 44; do
+        name="${label}_s$seed"
+        srun --exclusive --exact --nodes=1 --ntasks=1 --cpus-per-task=4 --gres=gpu:1 --kill-on-bad-exit=1 \
+          --output="logs/data_th_${SLURM_JOB_ID}_$name.out" --error="logs/data_th_${SLURM_JOB_ID}_$name.err" \
+          python scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 400 --freeze 10 \
+          --init "$init" --lr 0.001 --roles --no-early-stop "${lr_flags[@]}" --seed "$seed" \
+          --output "$root/$name" "$@" &
+        pids+=("$!")
+      done
+    done
+    result=0
+    for pid in "${pids[@]}"; do
+      wait "$pid" || result=1
+    done
+    exit "$result"
+    ;;
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-baseline or fit' >&2; exit 2 ;;
 esac

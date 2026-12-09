@@ -31,6 +31,9 @@ def main():
     parser.add_argument("--updates", type=int, default=0, help="optional per-launch budget")
     parser.add_argument("--freeze", type=int, default=10)
     parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--equal-unfreeze-lr", action="store_true",
+                        help="use the adapter's current learning rate for both groups at unfreeze")
+    parser.add_argument("--no-early-stop", action="store_true", help="use the full epoch budget")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--resume", action="store_true")

@@ -295,6 +295,9 @@ def run(args, runtime):
     normalization = dict(origin=store.origin.tolist(), length=store.length, mean=store.mean.tolist(), scale=store.scale.tolist())
     settings = {key: value for key, value in vars(args).items()
                 if key not in {"output", "prepared", "source", "resume", "updates", "test", "stop_file", "diagnose_velocity"}}
+    for option in ("equal_unfreeze_lr", "no_early_stop"):
+        if not settings[option]:
+            del settings[option]
     settings.update(normalization=normalization, manifest_sha256=store.manifest_hash,
                     source_sha256=digest, source_epoch=source["completed_epochs"], modified_parameters=modified,
                     world_size=runtime.world, torch=str(torch.__version__))
@@ -378,8 +381,11 @@ def run(args, runtime):
         for param in backbone:
             param.requires_grad_(not adapting)
         if epoch == args.freeze and status["position"] == 0 and args.init == "transfer":
-            optimizer.param_groups[0]["lr"] = args.lr / 2
-            optimizer.param_groups[1]["lr"] = args.lr / 10
+            if args.equal_unfreeze_lr:
+                optimizer.param_groups[1]["lr"] = optimizer.param_groups[0]["lr"]
+            else:
+                optimizer.param_groups[0]["lr"] = args.lr / 2
+                optimizer.param_groups[1]["lr"] = args.lr / 10
             scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=8, factor=.5, min_lr=1e-7)
         order = np.random.default_rng(args.seed + epoch).permutation(len(store.splits["train"]))
         model.train()
@@ -428,7 +434,7 @@ def run(args, runtime):
         status["history"].append(dict(epoch=epoch + 1, validation=validation, learning_rates=[g["lr"] for g in optimizer.param_groups]))
         status.update(epoch=epoch + 1, position=0)
         save()
-        if epoch + 1 - status["best_epoch"] >= 20:
+        if not args.no_early_stop and epoch + 1 - status["best_epoch"] >= 20:
             break
     status.update(state="complete", capacity=runtime.capacity(), samples=store.sample_info)
     if args.mode == "fit":
