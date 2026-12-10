@@ -12,7 +12,7 @@ reference=(sbatch --parsable --export=ALL scripts/slurm_cr15_isla_reference.sh)
 if ((dry_run)); then
     reference_id='<reference-job-id>'
 else
-    mkdir -p logs
+    mkdir -p logs "$(dirname "$root")"
     mkdir "$root"
     result=$("${reference[@]}")
     reference_id=${result%%;*}
