@@ -132,11 +132,19 @@ case "$stage" in
     root="${DATA_TH_RUN_ROOT:?Set DATA_TH_RUN_ROOT to the existing ORI A/B directory}"
     diagnostic="$root/interior_${SLURM_JOB_ID}"
     mkdir "$diagnostic"
-    wall="$diagnostic/wall_vertices.npz"
-    "${launch[@]}" scripts/diagnose_data_th_interior.py prepare --prepared "$prepared" \
-      --raw "$DATA_TH_ROOT" --output "$wall"
+    wall="${DATA_TH_INTERIOR_WALL_CACHE:-$diagnostic/wall_vertices.npz}"
+    if [[ -z "${DATA_TH_INTERIOR_WALL_CACHE:-}" ]]; then
+      "${launch[@]}" scripts/diagnose_data_th_interior.py prepare --prepared "$prepared" \
+        --raw "$DATA_TH_ROOT" --output "$wall"
+    fi
     "${parallel[@]}" scripts/diagnose_data_th_interior.py evaluate "${common[@]}" \
-      --checkpoint "$root/a_s42/best.pt" --wall-cache "$wall" --output "$diagnostic/case006_metrics.json"
+      --checkpoint "${DATA_TH_INTERIOR_CHECKPOINT:-$root/a_s42/best.pt}" --wall-cache "$wall" \
+      --output "$diagnostic/case006_metrics.json"
+    ;;
+  ori-velocity-weight)
+    "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 400 --freeze 10 \
+      --init transfer --lr 1e-3 --roles --no-early-stop --equal-unfreeze-lr --seed 42 \
+      --velocity-weight 2 --output "$experiment/a_velocity_weight_s42"
     ;;
   ori-s1|ori-thermal-response)
     diagnostic=s1_velocity
@@ -227,5 +235,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-interior, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-interior, ori-velocity-weight, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
 esac

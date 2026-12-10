@@ -298,6 +298,17 @@ def baseline(store, split):
     return rows
 
 
+def add_wall_projection(model):
+    layers = model.net.model.preprocess[0].layers
+    previous = layers[0]
+    expanded = torch.nn.Linear(previous.in_features + 1, previous.out_features)
+    with torch.no_grad():
+        expanded.weight[:, :-1].copy_(previous.weight)
+        expanded.weight[:, -1].zero_()
+        expanded.bias.copy_(previous.bias)
+    layers[0] = expanded
+
+
 def run(args, runtime):
     source, digest = source_checkpoint(args.source, args.source_member)
     store = CaseStore(args, source["normalization"], runtime)
@@ -305,14 +316,7 @@ def run(args, runtime):
     model = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True)
     modified = warm_start(model, source, args, store)
     if store.wall_distance is not None:
-        layers = model.net.model.preprocess[0].layers
-        previous = layers[0]
-        expanded = torch.nn.Linear(previous.in_features + 1, previous.out_features)
-        with torch.no_grad():
-            expanded.weight[:, :-1].copy_(previous.weight)
-            expanded.weight[:, -1].zero_()
-            expanded.bias.copy_(previous.bias)
-        layers[0] = expanded
+        add_wall_projection(model)
         modified.append(f"{ROLE_WEIGHT}[:, -1] (wall distance)")
     model.to(runtime.device)
     if runtime.domain:

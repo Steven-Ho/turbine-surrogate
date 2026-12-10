@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 from tfai.benchmarks.cr15 import CR15GeoTransolver
 from tfai.benchmarks.data_th import dataset_hash, face_vertices
-from tfai.benchmarks.data_th_transfer import CaseStore, Runtime, source_checkpoint
+from tfai.benchmarks.data_th_transfer import CaseStore, Runtime, add_wall_projection, source_checkpoint
 from tfai.benchmarks.fann_training import atomic_json
 
 BINS_MM = (0.0, .05, .2, 1.0, 5.0, 20.0, float("inf"))
@@ -71,10 +71,17 @@ def evaluate(args):
     source, digest = source_checkpoint(args.source, config["source_member"])
     runtime = Runtime(SimpleNamespace(**config))
     try:
-        store = CaseStore(SimpleNamespace(prepared=args.prepared, **config), source["normalization"], runtime)
+        wall_hash = config.get("wall_features_sha256")
+        store = CaseStore(SimpleNamespace(prepared=args.prepared,
+                                          wall_features=args.wall_cache if wall_hash else None, **config),
+                          source["normalization"], runtime)
+        if wall_hash and store.wall_hash != wall_hash:
+            raise ValueError("Pass the exact wall cache used by this checkpoint")
         if store.manifest_hash != config["manifest_sha256"] or digest != config["source_sha256"]:
             raise ValueError("Dataset or source checkpoint differs")
         model = CR15GeoTransolver(scale="base", amp="off", chunk=config["chunk"], point_types=True)
+        if wall_hash:
+            add_wall_projection(model)
         model.load_state_dict(weights["model"], strict=True)
         model.to(runtime.device).eval()
         if runtime.domain:
