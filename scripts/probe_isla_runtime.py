@@ -1,5 +1,6 @@
 """One-device official ISLA forward/backward probe with optional cross-runtime parity."""
 import argparse
+from copy import deepcopy
 from importlib.metadata import PackageNotFoundError, version
 import json
 from pathlib import Path
@@ -64,7 +65,7 @@ def main():
             if reference["theta"] != args.theta:
                 raise ValueError("Use the same tree angle as the stored reference")
             model.load_state_dict(reference["initial"])
-        initial = {key: value.detach().clone() for key, value in model.state_dict().items()}
+        initial = deepcopy(model.state_dict())
         model = model.to(device)
         points, cells, queries = fixture(device)
         mesh = Mesh(points=points, cells=cells)
@@ -101,7 +102,7 @@ def main():
             torch.testing.assert_close(updated, reference["updated"], rtol=2e-3, atol=1e-5)
         torch.save(dict(theta=args.theta, initial=initial, prediction=prediction,
                         gradients=gradients, loss=loss.detach().cpu(), updated=updated), args.output / "probe.pt")
-        report.update(state="passed", loss=float(loss), parameter_tensors=len(gradients),
+        report.update(state="passed", loss=float(loss.detach()), parameter_tensors=len(gradients),
                       seconds=time.perf_counter() - start)
     except Exception as error:
         report.update(state="failed", stage=stage, error=f"{type(error).__name__}: {error}")
