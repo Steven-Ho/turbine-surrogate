@@ -65,6 +65,47 @@ def tree_candidates(points, queries, radius, neighbors):
     return result,ambiguous
 
 
+def stratified_candidates(points, queries, radius, neighbors):
+    """Keep near neighbors and fill the remaining slots with distance-layer probes."""
+    nearest, _ = tree_candidates(points, queries, radius, neighbors)
+    k = nearest.shape[1]
+    if radius <= 0 or k < 2:
+        return nearest
+    near = (k + 1) // 2
+    # Voxel representatives only accelerate probing. Returned IDs always refer to original nodes.
+    voxel_size = radius / 12
+    cells = np.floor((points - points.min(axis=0)) / voxel_size).astype(np.int64)
+    cell_ids = np.ravel_multi_index(cells.T, tuple(cells.max(axis=0) + 1))
+    anchors = np.sort(np.unique(cell_ids, return_index=True)[1])
+    tree = cKDTree(points[anchors])
+    directions = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0],
+                           [0, 0, 1], [0, 0, -1]], dtype=points.dtype)
+    fractions = np.array([.35, .60, .85], dtype=points.dtype)
+    offsets = (directions[:, None, :] * fractions[None, :, None] * radius).reshape(-1, 3)
+    layers = np.tile(np.arange(len(fractions)), len(directions))
+    edges = radius * np.array([.225, .475, .725, 1.0])
+    workers = int(os.environ.get("TURBINE_GEO_TREE_WORKERS", "1"))
+    for start in range(0, len(queries), 16384):
+        chunk = queries[start:start + 16384]
+        found = nearest[start:start + len(chunk)]
+        probes = chunk[:, None, :] + offsets
+        _, indices = tree.query(probes.reshape(-1, 3), workers=workers)
+        candidates = anchors[indices.reshape(len(chunk), len(offsets))]
+        distances = np.linalg.norm(points[candidates] - chunk[:, None, :], axis=-1)
+        valid = (distances >= edges[layers]) & (distances <= edges[layers + 1])
+        ordered = np.concatenate((np.where(valid, candidates, -1), found[:, near:]), axis=1)
+        chosen = np.full(found.shape, -1, dtype=np.int32)
+        chosen[:, :near] = found[:, :near]
+        counts = np.count_nonzero(chosen >= 0, axis=1)
+        for ids in ordered.T:
+            take = (ids >= 0) & (counts < k) & ~np.any(chosen == ids[:, None], axis=1)
+            rows = np.flatnonzero(take)
+            chosen[rows, counts[rows]] = ids[rows]
+            counts[rows] += 1
+        found[:] = chosen
+    return nearest
+
+
 
 class NeighborIndexCache:
     def __init__(self, directory=None, max_entries=32):

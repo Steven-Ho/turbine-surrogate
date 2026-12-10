@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 from tfai.benchmarks.cr15 import CR15GeoTransolver
 from tfai.benchmarks.data_th import dataset_hash, face_vertices
-from tfai.benchmarks.data_th_transfer import CaseStore, Runtime, add_wall_projection, source_checkpoint
+from tfai.benchmarks.data_th_transfer import CaseStore, Runtime, add_wall_projection, configure_neighbor_policy, source_checkpoint
 from tfai.benchmarks.fann_training import atomic_json
 
 BINS_MM = (0.0, .05, .2, 1.0, 5.0, 20.0, float("inf"))
@@ -81,6 +81,7 @@ def evaluate(args):
             raise ValueError("Dataset or source checkpoint differs")
         model = CR15GeoTransolver(scale="base", amp="off", chunk=config["chunk"], point_types=True,
                                    slice_num=config.get("slice_num"))
+        configure_neighbor_policy(model, config.get("neighbor_policy", "nearest"))
         if wall_hash:
             add_wall_projection(model)
         model.load_state_dict(weights["model"], strict=True)

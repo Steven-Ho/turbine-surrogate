@@ -376,12 +376,22 @@ def add_wall_projection(model, channels=1):
     layers[0] = expanded
 
 
+def configure_neighbor_policy(model, policy):
+    from tfai.models._vendor.geotransolver2.ball_query import BQWarp
+    for module in model.modules():
+        if isinstance(module, BQWarp):
+            if policy != "nearest" and module.backend != "kdtree":
+                raise ValueError("Stratified neighborhoods require the KDTree backend")
+            module.neighbor_policy = policy
+
+
 def run(args, runtime):
     source, digest = source_checkpoint(args.source, args.source_member)
     store = CaseStore(args, source["normalization"], runtime)
     torch.manual_seed(args.seed)
     model = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
                                slice_num=getattr(args, "slice_num", None))
+    configure_neighbor_policy(model, getattr(args, "neighbor_policy", "nearest"))
     modified = warm_start(model, source, args, store)
     if store.wall_distance is not None:
         add_wall_projection(model)
@@ -410,6 +420,8 @@ def run(args, runtime):
             del settings[option]
     if settings.get("slice_num") in (None, 64):
         settings.pop("slice_num", None)
+    if settings.get("neighbor_policy", "nearest") == "nearest":
+        settings.pop("neighbor_policy", None)
     settings.pop("outlet_cache", None)
     if store.response_method is None:
         settings.pop("response_method", None)
@@ -616,6 +628,7 @@ def parity(args, store, runtime, model):
     truth = (truth - mean) / scale
     reference = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
                                slice_num=getattr(args, "slice_num", None)).to(runtime.device)
+    configure_neighbor_policy(reference, getattr(args, "neighbor_policy", "nearest"))
     reference.load_state_dict(model.state_dict())
     roles = torch.zeros((len(ids), 5), device=runtime.device)
     if args.roles:

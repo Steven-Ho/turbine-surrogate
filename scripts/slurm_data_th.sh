@@ -141,6 +141,25 @@ case "$stage" in
       --checkpoint "${DATA_TH_INTERIOR_CHECKPOINT:-$root/a_s42/best.pt}" --wall-cache "$wall" \
       --output "$diagnostic/case006_metrics.json"
     ;;
+  ori-neighbors)
+    policy="${DATA_TH_NEIGHBOR_POLICY:?Choose nearest or stratified}"
+    case "$policy" in
+      nearest|stratified) ;;
+      *) echo 'Invalid DATA_TH_NEIGHBOR_POLICY' >&2; exit 2 ;;
+    esac
+    export TURBINE_GEO_TREE_WORKERS="${TURBINE_GEO_TREE_WORKERS:-8}"
+    run="$experiment/a_neighbors_$policy"
+    wall="${DATA_TH_INTERIOR_WALL_CACHE:-$experiment/wall_vertices.npz}"
+    if [[ ! -f "$wall" ]]; then
+      "${launch[@]}" scripts/diagnose_data_th_interior.py prepare --prepared "$prepared" \
+        --raw "$DATA_TH_ROOT" --output "$wall"
+    fi
+    "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 400 --freeze 10 \
+      --init transfer --lr 1e-3 --roles --no-early-stop --equal-unfreeze-lr --seed 42 \
+      --neighbor-policy "$policy" --output "$run" "$@"
+    "${parallel[@]}" scripts/diagnose_data_th_interior.py evaluate "${common[@]}" \
+      --checkpoint "$run/best.pt" --wall-cache "$wall" --output "$run/case006_metrics.json"
+    ;;
   ori-response)
     method="${DATA_TH_RESPONSE_METHOD:?Choose delta, residual, film or outlet}"
     case "$method" in
@@ -254,5 +273,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-interior, ori-response, ori-velocity-weight, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-interior, ori-neighbors, ori-response, ori-velocity-weight, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
 esac

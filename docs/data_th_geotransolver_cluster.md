@@ -100,3 +100,9 @@ DATA_TH_STAGE=fit DATA_TH_GPUS=8 DATA_TH_RUN_ROOT="$fit_root" DATA_TH_FIT_OUTPUT
 | `outlet` | 从命名 CGNS 出口面提取节点。新增出口标记和只在出口注入的归一化背压通道，保留全局工况。 |
 
 各组 `report.json` 中的 `backpressure_response` 同时记录 `case001 - case005` 的训练内差场和 `case006 - case002` 的未见工况差场，给出速度差场相对 L2、幅值比和方向余弦。原场仍用 `case006` 速度相对 L2 选优。
+
+## ORI 邻域选点对照
+
+`DATA_TH_STAGE=ori-neighbors` 配合 `DATA_TH_NEIGHBOR_POLICY=nearest` 或 `stratified`。每组在独占的 8 卡节点上从同一 CR15 权重起步，使用 ORI 整域五工况和原 A 的 seed 42、400 轮设置。两组均保持半径 0.05/0.25 与邻居上限 8/32。分层方法保留一半最近邻，按固定正负轴向探针在半径的约 35%、60%、85% 处找候选，再过滤到各距离层并去重。不足的名额回填原最近邻。采用体素代表点加速探针查询，最终邻居仍引用原生网格节点；该对照没有约束拓扑连通性。原最近邻缓存可继续复用，分层缓存独立并由文件锁协调首次构建。
+
+训练后自动读取各自的验证最优检查点，报告 `case006` 整域指标和壁距分箱。已有壁距档可通过 `DATA_TH_INTERIOR_WALL_CACHE` 传入；未提供时自动计算。重点比较 0.2 mm 内两个分箱与整域速度误差。

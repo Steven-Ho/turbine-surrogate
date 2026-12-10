@@ -9,7 +9,7 @@ import torch
 
 from tfai.benchmarks.cr15 import CR15GeoTransolver
 from tfai.benchmarks.data_th_s1 import build_sections, plot_section
-from tfai.benchmarks.data_th_transfer import CaseStore, Runtime, source_checkpoint
+from tfai.benchmarks.data_th_transfer import CaseStore, Runtime, configure_neighbor_policy, source_checkpoint
 from tfai.benchmarks.data_th_velocity_plots import velocity_response_metrics
 from tfai.benchmarks.fann_training import atomic_json
 
@@ -48,6 +48,7 @@ def main():
     if store.manifest_hash != config["manifest_sha256"] or digest != config["source_sha256"]:
         raise ValueError("Dataset manifest or CR15 source differs from the trained model")
     model = CR15GeoTransolver(scale="base", amp="off", chunk=config["chunk"], point_types=True)
+    configure_neighbor_policy(model, config.get("neighbor_policy", "nearest"))
     model.load_state_dict(weights["model"], strict=True)
     model.to(runtime.device).eval()
     args.output.mkdir(parents=True)

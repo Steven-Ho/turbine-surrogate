@@ -39,6 +39,7 @@ def main():
     parser.add_argument("--wall-features", type=Path, help="ORI nearest-wall-vertex distance cache")
     parser.add_argument("--response-method", choices=("delta", "residual", "film", "outlet"))
     parser.add_argument("--outlet-cache", type=Path)
+    parser.add_argument("--neighbor-policy", choices=("nearest", "stratified"), default="nearest")
     parser.add_argument("--slice-num", type=int, help="override the base GeoTransolver slice count")
     parser.add_argument("--velocity-weight", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)

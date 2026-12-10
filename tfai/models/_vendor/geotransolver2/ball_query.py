@@ -13,11 +13,12 @@ and state-dict keys are unchanged. Backend/cache settings are recorded by the
 optimized training launcher.
 """
 import os
+import fcntl
 import time
 import numpy as np
 import scipy
 import torch
-from .spatial_neighbors import NeighborIndexCache, geometry_key, tree_candidates
+from .spatial_neighbors import NeighborIndexCache, geometry_key, stratified_candidates, tree_candidates
 from torch import nn
 
 
@@ -38,6 +39,7 @@ class BQWarp(nn.Module):
         self.large_query_ambiguity_rows=0
         self.cache_hits = 0
         self.cache_misses = 0
+        self.neighbor_policy = 'nearest'
         self.backend = backend or os.environ.get('TURBINE_GEO_QUERY_BACKEND', 'kdtree')
         if self.backend not in ('kdtree', 'torch'):
             raise ValueError('TURBINE_GEO_QUERY_BACKEND must be kdtree or torch')
@@ -104,9 +106,27 @@ class BQWarp(nn.Module):
             context = {'torch': torch.__version__, 'device': points.device.type,
                        'device_name': device_name, 'chunk': self.query_chunk_size,
                        'reference_max_points':self.reference_max_points,'scipy':scipy.__version__}
+            if self.neighbor_policy == 'stratified':
+                context['neighbor_policy'] = 'stratified-probes-v1'
             key = geometry_key(p, q, self.radius, self.neighbors_in_radius, context)
             k = min(self.neighbors_in_radius, len(p))
             raw, source = self.index_cache.get(key, (len(q), k), len(p))
+            if self.neighbor_policy == 'stratified':
+                if raw is None:
+                    if self.index_cache.directory is None:
+                        raw = stratified_candidates(p, q, self.radius, self.neighbors_in_radius)
+                        self.index_cache.put(key, raw)
+                    else:
+                        # Ranks share this disk cache and only one builds a cold entry.
+                        directory = self.index_cache.directory / key[:2]
+                        directory.mkdir(parents=True, exist_ok=True)
+                        with (directory / (key + '.lock')).open('a') as lock:
+                            fcntl.flock(lock, fcntl.LOCK_EX)
+                            raw, _ = self.index_cache.get(key, (len(q), k), len(p))
+                            if raw is None:
+                                raw = stratified_candidates(p, q, self.radius, self.neighbors_in_radius)
+                                self.index_cache.put(key, raw)
+                return raw
             if raw is None:
                 self.cache_misses += 1
                 self.tree_builds += 1
