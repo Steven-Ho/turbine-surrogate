@@ -71,6 +71,22 @@ triangle count. Use small cases for the initial capacity test. The fixed-geometr
 normal at tied closest features uses one face rather than upstream's certified
 tie construction. No boundary-coordinate gradients are implemented.
 
+### Sequential Slurm jobs
+
+```bash
+bash scripts/submit_cr15_isla_parity.sh
+```
+
+The first job requests only CPU resources and generates the official exact-read
+reference. Set `ISLA_CPU_PYTHON` to a prepared official CPU interpreter, or
+`ISLA_CPU_BOOTSTRAP` to a Python 3.11+ executable if `python3.11` is not on the
+job PATH. Without a prepared interpreter the CPU job installs its own isolated
+environment and needs access to the package indexes.
+
+The second job uses one Metax GPU, depends on successful completion of the CPU
+job, and compares against its `reference-exact/probe.pt`. The run root records
+both IDs in `jobs.tsv` and both stages record `status.json`.
+
 ## Boundary data
 
 Export the native fluid boundary at full surface resolution as named
