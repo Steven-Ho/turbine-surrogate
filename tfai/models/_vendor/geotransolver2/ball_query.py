@@ -19,6 +19,7 @@ import numpy as np
 import scipy
 import torch
 from .spatial_neighbors import NeighborIndexCache, geometry_key, stratified_candidates, tree_candidates
+from .warp_cpu import warp_cpu_candidates
 from torch import nn
 
 
@@ -129,13 +130,18 @@ class BQWarp(nn.Module):
                        'reference_max_points':self.reference_max_points,'scipy':scipy.__version__}
             if self.neighbor_policy == 'stratified':
                 context['neighbor_policy'] = 'stratified-probes-v1'
+            if self.neighbor_policy == 'warp-cpu':
+                # Identical keys for CPU precompute and GPU training.
+                context = {'neighbor_policy': 'warp-cpu-v1'}
             key = geometry_key(p, q, self.radius, self.neighbors_in_radius, context)
             k = min(self.neighbors_in_radius, len(p))
             raw, source = self.index_cache.get(key, (len(q), k), len(p))
-            if self.neighbor_policy == 'stratified':
+            if self.neighbor_policy in ('stratified', 'warp-cpu'):
+                candidates = (warp_cpu_candidates if self.neighbor_policy == 'warp-cpu'
+                              else stratified_candidates)
                 if raw is None:
                     if self.index_cache.directory is None:
-                        raw = stratified_candidates(p, q, self.radius, self.neighbors_in_radius)
+                        raw = candidates(p, q, self.radius, self.neighbors_in_radius)
                         self.index_cache.put(key, raw)
                     else:
                         # Ranks share this disk cache and only one builds a cold entry.
@@ -145,7 +151,7 @@ class BQWarp(nn.Module):
                             fcntl.flock(lock, fcntl.LOCK_EX)
                             raw, _ = self.index_cache.get(key, (len(q), k), len(p))
                             if raw is None:
-                                raw = stratified_candidates(p, q, self.radius, self.neighbors_in_radius)
+                                raw = candidates(p, q, self.radius, self.neighbors_in_radius)
                                 self.index_cache.put(key, raw)
                 return raw
             if raw is None:

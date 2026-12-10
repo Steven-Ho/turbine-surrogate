@@ -26,6 +26,8 @@ mkdir -p "$CR15_RUN_ROOT" logs
 stop_file="$CR15_RUN_ROOT/.stop_${SLURM_JOB_ID}"
 trap 'touch "$stop_file"; wait_interrupted=1' USR1
 extra=()
+if [[ -n "${CR15_NEIGHBOR_POLICY:-}" ]]; then extra+=(--neighbor-policy "$CR15_NEIGHBOR_POLICY"); fi
+export TURBINE_GEO_WARP_CPU_LIBRARY="${TURBINE_GEO_WARP_CPU_LIBRARY:-$PWD/runs/cr15_warp_cpu/libwarp_cpu.so}"
 if [[ "${CR15_TRACK_VELOCITY:-0}" == 1 ]]; then extra+=(--track-velocity); fi
 if [[ "${CR15_GRAD_RECOVERY:-0}" == 1 ]]; then extra+=(--grad-recovery); fi
 if [[ "${CR15_STABILITY_LOGGING:-0}" == 1 ]]; then extra+=(--stability-logging); fi

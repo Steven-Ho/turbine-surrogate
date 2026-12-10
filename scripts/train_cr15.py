@@ -44,6 +44,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--device',choices=['cuda','cpu'],default='cuda')
     p.add_argument('--backend')
+    p.add_argument('--neighbor-policy', choices=('nearest', 'stratified', 'warp-cpu'), default='nearest')
     p.add_argument('--scale',choices=['small','base','large'],default='base')
     p.add_argument('--amp',choices=['off','bf16'],default='bf16')
     p.add_argument('--epochs',type=int,default=400)
@@ -72,6 +73,8 @@ def main():
     if args.lr_patience<0 or args.lr_cooldown<0 or not 0<args.lr_factor<1 or args.lr_threshold<0:p.error('Invalid LR scheduler settings')
     if args.grid<32 or args.grid%16:p.error('UNet grid must be >=32 and divisible by 16')
     if min(args.pod_rank,args.geometry_bins,args.graph_owner_nodes,args.graph_edge_chunk)<1:p.error('Model sizes must be positive')
+    if args.neighbor_policy != 'nearest' and args.model != 'GeoTransolver':
+        p.error('--neighbor-policy is specific to GeoTransolver')
     if args.offload and args.model!='GeoTransolver':p.error('--offload is currently GeoTransolver-only')
     if args.point_types and args.model!='GeoTransolver':p.error('Point-type input currently supports GeoTransolver only')
     for weights in [args.region_weights,args.field_weights]:
@@ -104,6 +107,7 @@ def main():
             for key in STABILITY_KEYS:config.pop(key)
         if not args.grad_recovery:
             for key in RECOVERY_KEYS:config.pop(key)
+        if args.neighbor_policy == 'nearest':config.pop('neighbor_policy')
         if not args.track_velocity:config.pop('track_velocity')
         enhanced=args.point_types or args.loss_mode=='regional' or args.field_weights!=DEFAULT_FIELD_WEIGHTS
         if not enhanced:
