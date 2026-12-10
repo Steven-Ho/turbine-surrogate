@@ -44,6 +44,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--device',choices=['cuda','cpu'],default='cuda')
     p.add_argument('--backend')
+    p.add_argument('--isla-backend', choices=('official', 'portable'), default='official')
     p.add_argument('--isla-boundary-root', type=Path, help='Named, oriented boundary meshes for CR15 ISLA')
     p.add_argument('--isla-boundary-tokens', type=int, default=8192)
     p.add_argument('--isla-chunk-pairs', type=int, default=1048576)
@@ -83,8 +84,8 @@ def main():
             p.error('ISLA requires --isla-boundary-root and valid query/boundary budgets')
         if args.point_types:
             p.error('ISLA reads named boundary meshes; --point-types is not an ISLA input')
-    elif args.isla_boundary_root is not None:
-        p.error('--isla-boundary-root is specific to ISLA')
+    elif args.isla_boundary_root is not None or args.isla_backend != 'official':
+        p.error('ISLA boundary and backend options require --model ISLA')
     if args.ablation != 'full' and args.model != 'GeoTransolver':
         p.error('--ablation is specific to GeoTransolver')
     if args.neighbor_policy != 'nearest' and args.model != 'GeoTransolver':
@@ -121,6 +122,7 @@ def main():
             for key in STABILITY_KEYS:config.pop(key)
         if not args.grad_recovery:
             for key in RECOVERY_KEYS:config.pop(key)
+        if args.isla_backend == 'official':config.pop('isla_backend', None)
         if args.model != 'ISLA':
             for key in tuple(config):
                 if key.startswith('isla_'): del config[key]

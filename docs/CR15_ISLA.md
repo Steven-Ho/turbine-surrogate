@@ -44,6 +44,33 @@ cluster interpreter is the existing `turbine-metax` environment.
 runtime stops. After the exact-read probe passes, run a new reference with
 `--theta 1` and compare that mode separately before trying CR15.
 
+## Portable PyTorch backend for Metax
+
+The initial port targets fixed three-dimensional meshes, scalar global inputs
+and the five CR15 outputs. It uses the upstream eager slice blocks and replaces
+the accelerated boundary search and read with chunked PyTorch. It retains the
+same weight names for this subset and uses no PhysicsNeMo, Warp, Triton, or
+TensorDict imports in the portable model.
+
+After copying the official exact reference archive to the cluster, use the existing
+Metax runtime for a one-card FP32 parity probe:
+
+```bash
+mkdir -p logs
+sbatch scripts/slurm_cr15_isla_probe.sh --backend portable \
+  --reference /path/to/reference-exact/probe.pt
+```
+
+The training flag is `--model ISLA --isla-backend portable`. Start with
+`--scale small --amp off`. This version reads every boundary triangle for every
+query (`theta=0`). Set `--isla-boundary-tokens` to cover all triangles for the
+sample. This check avoids silently dropping surfaces: boundary token sampling
+and approximate tree reads are not implemented in the port. Query chunks bound
+pair working memory, but the search and read still scale with query count times
+triangle count. Use small cases for the initial capacity test. The fixed-geometry
+normal at tied closest features uses one face rather than upstream's certified
+tie construction. No boundary-coordinate gradients are implemented.
+
 ## Boundary data
 
 Export the native fluid boundary at full surface resolution as named

@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/NVIDIA/physicsnemo",
+  "tag": "v2.3.0",
+  "commit": "84ffe103a9e228335ca59987ed3674c0c2715195",
+  "license": "Apache-2.0",
+  "vendored": "physicsnemo/experimental/models/isla/_blocks.py",
+  "changes": "Keep the PyTorch eager kernels, use postponed annotations and remove the optional fused import. The other files implement the fixed-mesh, exact-read CR15 subset."
+}

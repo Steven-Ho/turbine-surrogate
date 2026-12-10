@@ -28,15 +28,18 @@ def installed_version(name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("official", "portable"), default="official")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--reference", type=Path, help="probe.pt from a successful reference run")
     parser.add_argument("--theta", type=float, choices=(0, 1), default=0)
     parser.add_argument("--kernels", choices=("reference", "auto"), default="reference")
     args = parser.parse_args()
+    if args.backend == "portable" and (args.theta != 0 or args.kernels != "reference"):
+        parser.error("Portable ISLA supports --theta 0 --kernels reference")
     args.output.mkdir(parents=True, exist_ok=False)
     stage = "torch-import"
-    report = dict(device=args.device, python=sys.version.split()[0],
+    report = dict(device=args.device, backend=args.backend, python=sys.version.split()[0],
                   packages={name: installed_version(name) for name in ("nvidia-physicsnemo", "warp-lang", "triton")},
                   theta=args.theta, kernels=args.kernels)
     try:
@@ -44,10 +47,14 @@ def main():
 
         report.update(torch=str(torch.__version__), cuda_build=torch.version.cuda, hip_build=torch.version.hip)
         stage = "isla-import"
-        import physicsnemo
-        report["physicsnemo_source"] = physicsnemo.__file__
-        from physicsnemo.experimental.models.isla import ISLA
-        from physicsnemo.mesh import Mesh
+        if args.backend == "portable":
+            from tfai.models._vendor.isla_torch import ISLA, Mesh
+        else:
+            import physicsnemo
+            from physicsnemo.experimental.models.isla import ISLA
+            from physicsnemo.mesh import Mesh
+
+            report["physicsnemo_source"] = physicsnemo.__file__
 
         stage = "setup"
         device = torch.device("cuda:0" if args.device == "cuda" else "cpu")
@@ -62,7 +69,8 @@ def main():
                      boundary_schemas={"wall": {}}, global_schema={"condition": {"rank": 0}},
                      interior=True, hidden=32, n_layers=2, n_slices=8, n_boundary_tokens=4,
                      tree_read_theta=args.theta, query_chunk_pairs=1024)
-        model.reference_kernels = args.kernels == "reference"
+        if args.backend == "official":
+            model.reference_kernels = args.kernels == "reference"
         if args.reference:
             reference = torch.load(args.reference, map_location="cpu", weights_only=True)
             if reference["theta"] != args.theta:

@@ -33,6 +33,7 @@ include = ["tfai*"]
 
 [tool.setuptools.package-data]
 "tfai.configs" = ["*.yaml"]
+"tfai.models._vendor.isla_torch" = ["LICENSE.txt", "UPSTREAM.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

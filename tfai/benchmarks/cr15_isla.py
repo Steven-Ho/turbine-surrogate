@@ -51,14 +51,17 @@ class CR15ISLA(nn.Module):
                 boundary = self.root / Path(path).name
                 if not boundary.is_file():
                     raise FileNotFoundError(f"Missing ISLA boundary for {Path(path).stem}: {boundary}")
-        try:
-            installed = version("nvidia-physicsnemo")
-        except PackageNotFoundError:
-            installed = None
-        if installed != UPSTREAM_VERSION:
-            raise RuntimeError(f"CR15 ISLA requires nvidia-physicsnemo=={UPSTREAM_VERSION} in a separate runtime")
-        from physicsnemo.experimental.models.isla import ISLA
-        from physicsnemo.mesh import Mesh
+        if config.get("isla_backend", "official") == "portable":
+            from tfai.models._vendor.isla_torch import ISLA, Mesh
+        else:
+            try:
+                installed = version("nvidia-physicsnemo")
+            except PackageNotFoundError:
+                installed = None
+            if installed != UPSTREAM_VERSION:
+                raise RuntimeError(f"CR15 ISLA requires nvidia-physicsnemo=={UPSTREAM_VERSION} in a separate runtime")
+            from physicsnemo.experimental.models.isla import ISLA
+            from physicsnemo.mesh import Mesh
 
         self.mesh_type = Mesh
         self.amp = config["amp"]
