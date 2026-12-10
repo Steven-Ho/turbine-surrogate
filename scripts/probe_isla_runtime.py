@@ -7,10 +7,10 @@ from pathlib import Path
 import sys
 import time
 
-import torch
-
 
 def fixture(device):
+    import torch
+
     # Closed tetrahedron. Wind all faces so their normals point into the fluid.
     points = torch.tensor([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]], device=device)
     cells = torch.tensor([[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]], device=device).flip(-1)
@@ -35,12 +35,15 @@ def main():
     parser.add_argument("--kernels", choices=("reference", "auto"), default="reference")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    stage = "import"
-    report = dict(device=args.device, python=sys.version.split()[0], torch=str(torch.__version__),
-                  cuda_build=torch.version.cuda, hip_build=torch.version.hip,
+    stage = "torch-import"
+    report = dict(device=args.device, python=sys.version.split()[0],
                   packages={name: installed_version(name) for name in ("nvidia-physicsnemo", "warp-lang", "triton")},
                   theta=args.theta, kernels=args.kernels)
     try:
+        import torch
+
+        report.update(torch=str(torch.__version__), cuda_build=torch.version.cuda, hip_build=torch.version.hip)
+        stage = "isla-import"
         import physicsnemo
         report["physicsnemo_source"] = physicsnemo.__file__
         from physicsnemo.experimental.models.isla import ISLA
