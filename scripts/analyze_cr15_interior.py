@@ -10,11 +10,11 @@ import matplotlib.pyplot as plt
 from cr15_point_roles import partition_ids
 
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run-root',type=Path,required=True);p.add_argument('--prepared',type=Path,default=Path('runs/cr15_prepared_v1'));p.add_argument('--output',type=Path);args=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run-root',type=Path,required=True);p.add_argument('--prepared',type=Path,default=Path('runs/cr15_prepared_v1'));p.add_argument('--output',type=Path);p.add_argument('--profiles',nargs='+',default=['roles','regional','velocity']);args=p.parse_args()
  out=(args.output or Path('runs')/f'cr15_interior_{datetime.now():%Y%m%d_%H%M%S}').resolve()
  if out.exists():p.error('Output exists')
  out.mkdir(parents=True);cases=[];bins=[]
- for model in ['roles','regional','velocity']:
+ for model in args.profiles:
   folder=args.run_root/model/'GeoTransolver';report=json.loads((folder/'report_velocity.json').read_text());local=[]
   for row in report['test']['samples']:
    with np.load(args.prepared/'samples'/Path(row['source']).name) as d:

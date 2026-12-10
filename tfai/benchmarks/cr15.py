@@ -101,12 +101,15 @@ class CR15Store:
 
 
 class CR15GeoTransolver(nn.Module):
-    def __init__(self,scale='base',amp='bf16',chunk=32768,offload=False,point_types=False,slice_num=None,n_layers=None,neighbor_policy='nearest'):
+    def __init__(self,scale='base',amp='bf16',chunk=32768,offload=False,point_types=False,slice_num=None,n_layers=None,neighbor_policy='nearest',ablation='full'):
         super().__init__()
         config={'scale':scale,'geotransolver_backend':'portable_torch','global_dim':6}
         if slice_num is not None:config['slice_num']=slice_num
         if n_layers is not None:config['n_layers']=n_layers
         self.net=GeoTransolver({'model':config},14 if point_types else 9,5)
+        if ablation != 'full':
+            from .cr15_ablation import configure_ablation
+            configure_ablation(self.net, ablation)
         self.net.activation_offload=offload;self.amp=amp
         from tfai.models._vendor.geotransolver2.ball_query import BQWarp
         for module in self.net.model.modules():

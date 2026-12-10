@@ -175,7 +175,7 @@ class CR15Baseline(nn.Module):
 
 def make_model(prepared,config,saved=None):
     name=config.get('model','GeoTransolver')
-    if name=='GeoTransolver':return CR15GeoTransolver(config['scale'],config['amp'],config['chunk'],config['offload'],point_types=config.get('point_types',False),neighbor_policy=config.get('neighbor_policy','nearest'))
+    if name=='GeoTransolver':return CR15GeoTransolver(config['scale'],config['amp'],config['chunk'],config['offload'],point_types=config.get('point_types',False),neighbor_policy=config.get('neighbor_policy','nearest'),ablation=config.get('ablation','full'))
     pod_state=None
     if saved and name=='POD':pod_state={key:saved['state_dict'][key].cpu().numpy() for key in ['reference','basis','offset']}
     return CR15Baseline(name,prepared,config,pod_state)

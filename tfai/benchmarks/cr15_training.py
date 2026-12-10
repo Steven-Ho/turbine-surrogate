@@ -222,6 +222,9 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     try:
         if rank==0:
             print(f'CR15 {name} scale={config["scale"]} fields=5 global_conditions=6 world_size={world} global_batch<={config["batch_cases"]} full cases; gradient accumulation, {"regional weighted loss" if objective is not None and objective.mode=="regional" else "node-weighted loss"}; amp={config["amp"]}',flush=True)
+            if config.get('ablation') or config.get('neighbor_policy'):
+                print(f"CR15 ablation={config.get('ablation', 'full')} neighbor_policy={config.get('neighbor_policy', 'nearest')} "
+                      f"parameters={sum(p.numel() for p in model.parameters())}", flush=True)
             print(f'CR15 cache reused: train={len(stores["train"])} valid={len(stores["valid"])} test={len(stores["test"])} baseline={len(stores["baseline"])}; train-only statistics; no raw-file scan',flush=True)
             print(f'Adam lr={optimizer.param_groups[0]["lr"]} betas={optimizer.param_groups[0]["betas"]}; LR patience={config["lr_patience"]} threshold={config["lr_threshold"]}',flush=True)
         if rank==0 and objective is not None:
