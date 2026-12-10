@@ -389,7 +389,8 @@ def run(args, runtime):
     source, digest = source_checkpoint(args.source, args.source_member)
     store = CaseStore(args, source["normalization"], runtime)
     torch.manual_seed(args.seed)
-    model = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
+    model = CR15GeoTransolver(scale=getattr(args, "model_scale", "base"), amp="off",
+                               chunk=args.chunk, point_types=True,
                                slice_num=getattr(args, "slice_num", None),
                                n_layers=getattr(args, "layers", None))
     configure_neighbor_policy(model, getattr(args, "neighbor_policy", "nearest"))
@@ -419,6 +420,8 @@ def run(args, runtime):
     for option in ("equal_unfreeze_lr", "no_early_stop"):
         if not settings[option]:
             del settings[option]
+    if settings.get("model_scale", "base") == "base":
+        settings.pop("model_scale", None)
     if settings.get("layers") in (None, 4):
         settings.pop("layers", None)
     if settings.get("slice_num") in (None, 64):
@@ -629,7 +632,8 @@ def parity(args, store, runtime, model):
     mean = torch.as_tensor(store.mean, device=runtime.device, dtype=torch.float32)
     scale = torch.as_tensor(store.scale, device=runtime.device, dtype=torch.float32)
     truth = (truth - mean) / scale
-    reference = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
+    reference = CR15GeoTransolver(scale=getattr(args, "model_scale", "base"), amp="off",
+                               chunk=args.chunk, point_types=True,
                                slice_num=getattr(args, "slice_num", None),
                                n_layers=getattr(args, "layers", None)).to(runtime.device)
     configure_neighbor_policy(reference, getattr(args, "neighbor_policy", "nearest"))
