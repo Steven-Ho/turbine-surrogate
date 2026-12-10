@@ -23,7 +23,7 @@ from .fann_graph_execution import BoundedGraphExecution, atomic_npz, csr_from_he
 from .fann_unet_cache import nearest_mapping
 from .fann_logging import print
 
-MODELS=('POD','UNet','GCN','Graph_UNet','Graph_Transformer','Transolver_3','GeoTransolver')
+MODELS=('POD','UNet','GCN','Graph_UNet','Graph_Transformer','Transolver_3','GeoTransolver','ISLA')
 GRAPH_MODELS={'GCN','Graph_UNet','Graph_Transformer'}
 
 
@@ -176,12 +176,17 @@ class CR15Baseline(nn.Module):
 def make_model(prepared,config,saved=None):
     name=config.get('model','GeoTransolver')
     if name=='GeoTransolver':return CR15GeoTransolver(config['scale'],config['amp'],config['chunk'],config['offload'],point_types=config.get('point_types',False),neighbor_policy=config.get('neighbor_policy','nearest'),ablation=config.get('ablation','full'))
+    if name == 'ISLA':
+        from .cr15_isla import CR15ISLA
+        return CR15ISLA(prepared, config)
     pod_state=None
     if saved and name=='POD':pod_state={key:saved['state_dict'][key].cpu().numpy() for key in ['reference','basis','offset']}
     return CR15Baseline(name,prepared,config,pod_state)
 
 
 def model_input(model,norm,sample,device):
+    if getattr(model, 'name', None) == 'ISLA':
+        return model.case_input(sample, device)
     result=norm.input(sample,device)
     if getattr(model,'name',None) in GRAPH_MODELS:
         if 'block_shapes' not in sample:

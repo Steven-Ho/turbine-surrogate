@@ -44,6 +44,10 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--device',choices=['cuda','cpu'],default='cuda')
     p.add_argument('--backend')
+    p.add_argument('--isla-boundary-root', type=Path, help='Named, oriented boundary meshes for CR15 ISLA')
+    p.add_argument('--isla-boundary-tokens', type=int, default=8192)
+    p.add_argument('--isla-chunk-pairs', type=int, default=1048576)
+    p.add_argument('--isla-train-queries', type=int, default=2048, help='Per-case training queries; 0 uses the full case')
     p.add_argument('--ablation', choices=('full', 'no-neighbors', 'no-gale', 'nodewise'), default='full')
     p.add_argument('--neighbor-policy', choices=('nearest', 'stratified', 'warp-cpu'), default='nearest')
     p.add_argument('--scale',choices=['small','base','large'],default='base')
@@ -74,6 +78,13 @@ def main():
     if args.lr_patience<0 or args.lr_cooldown<0 or not 0<args.lr_factor<1 or args.lr_threshold<0:p.error('Invalid LR scheduler settings')
     if args.grid<32 or args.grid%16:p.error('UNet grid must be >=32 and divisible by 16')
     if min(args.pod_rank,args.geometry_bins,args.graph_owner_nodes,args.graph_edge_chunk)<1:p.error('Model sizes must be positive')
+    if args.model == 'ISLA':
+        if not args.isla_boundary_root or min(args.isla_boundary_tokens, args.isla_chunk_pairs) < 1 or args.isla_train_queries < 0:
+            p.error('ISLA requires --isla-boundary-root and valid query/boundary budgets')
+        if args.point_types:
+            p.error('ISLA reads named boundary meshes; --point-types is not an ISLA input')
+    elif args.isla_boundary_root is not None:
+        p.error('--isla-boundary-root is specific to ISLA')
     if args.ablation != 'full' and args.model != 'GeoTransolver':
         p.error('--ablation is specific to GeoTransolver')
     if args.neighbor_policy != 'nearest' and args.model != 'GeoTransolver':
@@ -110,6 +121,9 @@ def main():
             for key in STABILITY_KEYS:config.pop(key)
         if not args.grad_recovery:
             for key in RECOVERY_KEYS:config.pop(key)
+        if args.model != 'ISLA':
+            for key in tuple(config):
+                if key.startswith('isla_'): del config[key]
         if args.ablation == 'full':config.pop('ablation')
         if args.neighbor_policy == 'nearest':config.pop('neighbor_policy')
         if not args.track_velocity:config.pop('track_velocity')

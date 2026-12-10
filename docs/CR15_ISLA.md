@@ -1,0 +1,68 @@
+# CR15 ISLA
+
+The CR15 trainer can run NVIDIA PhysicsNeMo's experimental ISLA volume model via
+`--model ISLA`. It predicts the usual five fields at the original CR15 output
+points and uses the existing validation selection, reports, and DDP training.
+The architecture comes from [PhysicsNeMo v2.3.0](https://github.com/NVIDIA/physicsnemo/tree/v2.3.0/physicsnemo/experimental/models/isla)
+(Apache-2.0). The adapter uses the published interior model API.
+
+## Runtime
+
+Use a separate environment with `nvidia-physicsnemo==2.3.0` and its upstream
+requirements, including Python 3.11+ and PyTorch 2.13+. Install the project
+requirements compatible with that environment, including PyTorch Geometric,
+rather than resolving the project's legacy NumPy and VTK pins together with
+PhysicsNeMo. Run from the repository with `PYTHONPATH=$PWD`. Use the existing
+CR15 environment for boundary preparation if needed. The existing Python 3.10
+Metax environment does not satisfy the ISLA release requirements. GPU backend
+compatibility must be checked separately on the intended hardware.
+
+## Boundary data
+
+Export the native fluid boundary at full surface resolution as named
+`<case>/<patch>.vtp` meshes in metres, using the same case names as the prepared
+CR15 cache. Keep the inlet, outlet, walls, and both periodic cuts as distinct
+condition types, with consistent names across cases. The native exports must have
+correct face membership and winding. ISLA expects normals pointing **into the
+fluid**. The converter's `--flip` reverses every patch if the source uses outward
+normals. It checks triangle geometry and the presence of every declared patch,
+but cannot infer boundary labels, orientation, or periodic correspondence from
+unlabelled points. Names shown here must match the actual exports.
+
+```bash
+PYTHONPATH="$PWD" python scripts/prepare_cr15_isla_boundaries.py \
+  --prepared runs/cr15_prepared_v1 \
+  --surfaces /path/to/native_boundary_exports \
+  --output runs/cr15_isla_boundaries \
+  --patches inlet outlet blade hub shroud periodic_a periodic_b
+```
+
+Alternatively, provide `patches.json` containing the ordered list of patch
+names plus one `<case>.npz` per prepared case. Each NPZ contains `points`
+(`N x 3`, metres), `triangles` (`M x 3`, zero-based), and `patch_ids` (`M`,
+zero-based indices into `patches.json`). No solved field values enter these
+files. The six declared CR15 solver conditions are case-level scalar inputs.
+The datasets used here have fixed conditions. This first adapter does not
+encode periodic face pairing explicitly.
+
+## Training
+
+From the ISLA environment, a one-update capacity probe is:
+
+```bash
+PYTHONPATH="$PWD" python scripts/train_cr15.py \
+  --model ISLA --scale small --amp off --batch-cases 1 \
+  --prepared runs/cr15_prepared_v1 --isla-boundary-root runs/cr15_isla_boundaries \
+  --isla-boundary-tokens 4096 --isla-train-queries 1024 \
+  --max-updates 1 --output runs/cr15_isla_capacity
+```
+
+After the probe, use a fresh output directory, remove `--max-updates`, and
+choose the training budget. Use `--track-velocity` for velocity-selected
+checkpoints and `torchrun` with the same CR15 entry point for DDP. Training
+samples query points reproducibly by case and epoch according to
+`--isla-train-queries`; set it to 0 to train on every point. Validation and test
+always evaluate every original point. The number of boundary tokens and
+`--isla-chunk-pairs` control cost independently of query sampling. The model
+uses a shared velocity scale internally and maps the outputs back to the
+established CR15 normalized target representation for loss and scoring.

@@ -112,9 +112,23 @@ def train(prepared,config,folder,device,resume=False,epoch_budget=0,max_updates=
         if lock:lock.close()
 
 
+def query_rows(seed, epoch, case, nodes, cap):
+    if not cap or nodes <= cap:
+        return slice(None)
+    rng = np.random.default_rng([seed, epoch, case])
+    return np.sort(rng.choice(nodes, size=cap, replace=False))
+
+
+def subset_queries(sample, rows):
+    if isinstance(rows, slice):
+        return sample
+    return dict(sample, coordinates=sample['coordinates'][rows], targets=sample['targets'][rows])
+
+
 def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_file):
     rank,world=topology();last=folder/'last.pt';best_path=folder/'best.pt'
     name=config.get('model','GeoTransolver')
+    query_cap = config.get('isla_train_queries', 0) if name == 'ISLA' else 0
     if world>config['batch_cases']:raise ValueError('GPU count exceeds configured global batch_cases')
     if not resume and (last.exists() or best_path.exists()):raise ValueError('Existing experiment: use --resume or a new output')
     saved=torch.load(last,map_location='cpu',weights_only=False) if resume else None
@@ -136,7 +150,9 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     if saved and saved['normalization']!=norm.state():raise ValueError('Train-only normalization differs')
     if rank==0:atomic_json(dict(config=config,cache_identity=prepared['identity'],prepared_root=prepared['root'],
         normalization=norm.state(),fields=FIELDS,units=UNITS,world_size=world,
-        input_names=['x','y','z']+(['role_'+name for name in ROLES] if config.get('point_types',False) else [])+prepared['contract']['boundary_names']),folder/'configuration.json')
+        input_names=(['boundary_meshes', 'prediction_points'] if name == 'ISLA' else
+                     ['x','y','z']+(['role_'+name for name in ROLES] if config.get('point_types',False) else []))
+                    +prepared['contract']['boundary_names']),folder/'configuration.json')
     set_global_seed(config['seed'])
     model=make_model(prepared,config,saved).to(device)
     if saved:model.load_state_dict(saved['state_dict'],strict=True)
@@ -221,7 +237,8 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         return dict(state='interrupted',stop_reason=reason,global_step=step)
     try:
         if rank==0:
-            print(f'CR15 {name} scale={config["scale"]} fields=5 global_conditions=6 world_size={world} global_batch<={config["batch_cases"]} full cases; gradient accumulation, {"regional weighted loss" if objective is not None and objective.mode=="regional" else "node-weighted loss"}; amp={config["amp"]}',flush=True)
+            query_log = f'sampled cases (up to {query_cap} points)' if query_cap else 'full cases'
+            print(f'CR15 {name} scale={config["scale"]} fields=5 global_conditions=6 world_size={world} global_batch<={config["batch_cases"]} {query_log}; gradient accumulation, {"regional weighted loss" if objective is not None and objective.mode=="regional" else "node-weighted loss"}; amp={config["amp"]}',flush=True)
             if config.get('ablation') or config.get('neighbor_policy'):
                 print(f"CR15 ablation={config.get('ablation', 'full')} neighbor_policy={config.get('neighbor_policy', 'nearest')} "
                       f"parameters={sum(p.numel() for p in model.parameters())}", flush=True)
@@ -261,12 +278,21 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 if ddp:ddp.train()
                 optimizer.zero_grad(set_to_none=True);synchronize(device);batch_started=time.perf_counter()
                 selected=order[position:position+config['batch_cases']]
-                elements=sum(prepared['nodes']['train'][i]*len(FIELDS) for i in selected)
+                case_sizes = prepared['nodes']['train']
+                elements = sum((min(case_sizes[i], query_cap) if query_cap else case_sizes[i]) * len(FIELDS)
+                               for i in selected)
+                rows_by_case = {i: query_rows(config['seed'], epoch, i, case_sizes[i], query_cap)
+                                for i in selected[rank::world]}
                 total_squared=torch.zeros((),device=device,dtype=torch.float64)
                 micros=math.ceil(len(selected)/world)
                 if objective is not None:
                     counts=np.zeros(5,dtype=np.int64)
-                    for index in selected[rank::world]:counts+=norm.role_cache().counts(prepared['paths']['train'][index])
+                    for index, rows in rows_by_case.items():
+                        path = prepared['paths']['train'][index]
+                        if isinstance(rows, slice):
+                            counts += norm.role_cache().counts(path)
+                        else:
+                            counts += np.bincount(norm.roles(path)[rows], minlength=5)
                     batch_counts=reduce_sum(torch.as_tensor(counts,device=device))
                     if int(batch_counts.sum())*5!=elements:raise ValueError('Global region counts differ from actual selected cases')
                     coefficients=objective.coefficients(batch_counts)
@@ -276,15 +302,19 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                     context=ddp.no_sync() if ddp is not None and micro<micros-1 else nullcontext()
                     with context:
                         if slot<len(selected):
-                            sample=stores['train'][selected[slot]]
+                            index = selected[slot]
+                            rows = rows_by_case[index]
+                            sample = subset_queries(stores['train'][index], rows)
                             prediction=(ddp or model)(model_input(model,norm,sample,device))
                             target=norm.target(sample,device)
                             squared=(prediction-target).square().sum()
                             if objective is not None:
-                                roles=torch.as_tensor(norm.roles(sample['source']).astype('int64'),device=device)
+                                roles=torch.as_tensor(norm.roles(sample['source'])[rows].astype('int64'),device=device)
                                 local_sse=region_sse(prediction,target,roles)
                         else:
-                            dummy=stores['train'][order[0]]
+                            index = order[0]
+                            dummy = subset_queries(stores['train'][index],
+                                                   query_rows(config['seed'], epoch, index, case_sizes[index], query_cap))
                             prediction=(ddp or model)(model_input(model,norm,dummy,device))
                             squared=prediction.sum()*0.
                             if objective is not None:local_sse=prediction.new_zeros((5,5))+squared
