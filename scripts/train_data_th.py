@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--response-method", choices=("delta", "residual", "film", "outlet"))
     parser.add_argument("--outlet-cache", type=Path)
     parser.add_argument("--neighbor-policy", choices=("nearest", "stratified", "warp"), default="nearest")
+    parser.add_argument("--layers", type=int, help="override the number of GALE blocks")
     parser.add_argument("--slice-num", type=int, help="override the base GeoTransolver slice count")
     parser.add_argument("--velocity-weight", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
@@ -62,6 +63,8 @@ def main():
         parser.error("Response experiments require the five standard ORI training cases")
     if (args.response_method == "outlet") != (args.outlet_cache is not None):
         parser.error("--outlet-cache is required exactly when using the outlet response method")
+    if args.layers is not None and (args.layers < 1 or (args.layers != 4 and args.init != "random")):
+        parser.error("Non-default depth requires a positive layer count and --init random")
     if args.slice_num is not None and (args.slice_num < 1 or (args.slice_num != 64 and args.init != "random")):
         parser.error("Non-default slice counts require a positive count and --init random")
     if args.neighbor_policy == "warp" and args.device != "cuda":

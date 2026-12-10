@@ -390,7 +390,8 @@ def run(args, runtime):
     store = CaseStore(args, source["normalization"], runtime)
     torch.manual_seed(args.seed)
     model = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
-                               slice_num=getattr(args, "slice_num", None))
+                               slice_num=getattr(args, "slice_num", None),
+                               n_layers=getattr(args, "layers", None))
     configure_neighbor_policy(model, getattr(args, "neighbor_policy", "nearest"))
     modified = warm_start(model, source, args, store)
     if store.wall_distance is not None:
@@ -418,6 +419,8 @@ def run(args, runtime):
     for option in ("equal_unfreeze_lr", "no_early_stop"):
         if not settings[option]:
             del settings[option]
+    if settings.get("layers") in (None, 4):
+        settings.pop("layers", None)
     if settings.get("slice_num") in (None, 64):
         settings.pop("slice_num", None)
     if settings.get("neighbor_policy", "nearest") == "nearest":
@@ -627,7 +630,8 @@ def parity(args, store, runtime, model):
     scale = torch.as_tensor(store.scale, device=runtime.device, dtype=torch.float32)
     truth = (truth - mean) / scale
     reference = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
-                               slice_num=getattr(args, "slice_num", None)).to(runtime.device)
+                               slice_num=getattr(args, "slice_num", None),
+                               n_layers=getattr(args, "layers", None)).to(runtime.device)
     configure_neighbor_policy(reference, getattr(args, "neighbor_policy", "nearest"))
     reference.load_state_dict(model.state_dict())
     roles = torch.zeros((len(ids), 5), device=runtime.device)
