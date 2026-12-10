@@ -101,9 +101,11 @@ class CR15Store:
 
 
 class CR15GeoTransolver(nn.Module):
-    def __init__(self,scale='base',amp='bf16',chunk=32768,offload=False,point_types=False):
+    def __init__(self,scale='base',amp='bf16',chunk=32768,offload=False,point_types=False,slice_num=None):
         super().__init__()
-        self.net=GeoTransolver({'model':{'scale':scale,'geotransolver_backend':'portable_torch','global_dim':6}},14 if point_types else 9,5)
+        config={'scale':scale,'geotransolver_backend':'portable_torch','global_dim':6}
+        if slice_num is not None:config['slice_num']=slice_num
+        self.net=GeoTransolver({'model':config},14 if point_types else 9,5)
         self.net.activation_offload=offload;self.amp=amp
         for module in self.net.model.modules():module.node_chunk_size=chunk
     def forward(self,inputs):

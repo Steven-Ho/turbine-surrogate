@@ -37,6 +37,7 @@ def main():
     parser.add_argument("--no-early-stop", action="store_true", help="use the full epoch budget")
     parser.add_argument("--train-case", type=int, choices=range(1, 6), help="single training case diagnostic")
     parser.add_argument("--wall-features", type=Path, help="ORI nearest-wall-vertex distance cache")
+    parser.add_argument("--slice-num", type=int, help="override the base GeoTransolver slice count")
     parser.add_argument("--velocity-weight", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=4)
@@ -54,6 +55,8 @@ def main():
         parser.error("Single-case and wall-feature diagnostics require --schemes ORI")
     if not 0 < args.velocity_weight < float("inf"):
         parser.error("--velocity-weight must be finite and positive")
+    if args.slice_num is not None and (args.slice_num < 1 or (args.slice_num != 64 and args.init != "random")):
+        parser.error("Non-default slice counts require a positive count and --init random")
     if args.mode == "capacity" and not 1 <= args.updates < 5:
         parser.error("Capacity mode requires an update budget from 1 to 4")
     if args.mode != "fit" and args.test:

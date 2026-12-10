@@ -72,7 +72,8 @@ class GeoTransolver(nn.Module):
         self.activation_offload=False
         self.model=OfficialGeoTransolver(functional_dim=input_dim-self.global_dim,out_dim=output_dim,
             geometry_dim=3,global_dim=self.global_dim,n_layers=s["layers"],n_hidden=s["hidden"],
-            n_head=s["heads"],slice_num=s["slices"],mlp_ratio=2,dropout=0.,use_te=False,
+            n_head=s["heads"],slice_num=config["model"].get("slice_num", s["slices"]),
+            mlp_ratio=2,dropout=0.,use_te=False,
             include_local_features=True,radii=[0.05,0.25],neighbors_in_radius=[8,32],n_hidden_local=16)
 
     def forward(self,data):

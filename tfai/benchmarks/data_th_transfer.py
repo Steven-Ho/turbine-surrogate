@@ -313,7 +313,8 @@ def run(args, runtime):
     source, digest = source_checkpoint(args.source, args.source_member)
     store = CaseStore(args, source["normalization"], runtime)
     torch.manual_seed(args.seed)
-    model = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True)
+    model = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
+                               slice_num=args.slice_num)
     modified = warm_start(model, source, args, store)
     if store.wall_distance is not None:
         add_wall_projection(model)
@@ -332,6 +333,8 @@ def run(args, runtime):
     for option in ("equal_unfreeze_lr", "no_early_stop"):
         if not settings[option]:
             del settings[option]
+    if settings["slice_num"] in (None, 64):
+        del settings["slice_num"]
     settings.pop("wall_features", None)
     if store.wall_hash is not None:
         settings["wall_features_sha256"] = store.wall_hash
@@ -520,7 +523,8 @@ def parity(args, store, runtime, model):
     mean = torch.as_tensor(store.mean, device=runtime.device, dtype=torch.float32)
     scale = torch.as_tensor(store.scale, device=runtime.device, dtype=torch.float32)
     truth = (truth - mean) / scale
-    reference = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True).to(runtime.device)
+    reference = CR15GeoTransolver(scale="base", amp="off", chunk=args.chunk, point_types=True,
+                               slice_num=args.slice_num).to(runtime.device)
     reference.load_state_dict(model.state_dict())
     roles = torch.zeros((len(ids), 5), device=runtime.device)
     if args.roles:

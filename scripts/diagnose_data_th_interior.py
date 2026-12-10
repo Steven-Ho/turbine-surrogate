@@ -79,7 +79,8 @@ def evaluate(args):
             raise ValueError("Pass the exact wall cache used by this checkpoint")
         if store.manifest_hash != config["manifest_sha256"] or digest != config["source_sha256"]:
             raise ValueError("Dataset or source checkpoint differs")
-        model = CR15GeoTransolver(scale="base", amp="off", chunk=config["chunk"], point_types=True)
+        model = CR15GeoTransolver(scale="base", amp="off", chunk=config["chunk"], point_types=True,
+                                   slice_num=config.get("slice_num"))
         if wall_hash:
             add_wall_projection(model)
         model.load_state_dict(weights["model"], strict=True)
