@@ -380,7 +380,7 @@ def configure_neighbor_policy(model, policy):
     from tfai.models._vendor.geotransolver2.ball_query import BQWarp
     for module in model.modules():
         if isinstance(module, BQWarp):
-            if policy != "nearest" and module.backend != "kdtree":
+            if policy == "stratified" and module.backend != "kdtree":
                 raise ValueError("Stratified neighborhoods require the KDTree backend")
             module.neighbor_policy = policy
 

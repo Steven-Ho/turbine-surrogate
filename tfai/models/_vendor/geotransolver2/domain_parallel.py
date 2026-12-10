@@ -98,7 +98,9 @@ def neighborhood(processor, query_points, key_features):
         ids, valid = cached[1:]
     else:
         start, end = bounds(len(points), domain.rank, domain.size)
-        if bq.backend == 'kdtree':
+        if bq.neighbor_policy == 'warp':
+            ids, valid = bq._warp_indices(points, points[start:end])
+        elif bq.backend == 'kdtree':
             raw = bq._spatial_raw(points, points)[start:end]
             signed = torch.as_tensor(raw.astype('int64'), device=points.device)
             ids, valid = signed.clamp_min(0), signed >= 0

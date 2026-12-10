@@ -72,13 +72,34 @@ class BQWarp(nn.Module):
                 self.cache_hits += 1
                 self.device_cache_hits += 1
                 return indices, valid
-        if self.backend == 'torch':
+        if self.neighbor_policy == 'warp':
+            indices, valid = self._warp_indices(points, queries)
+        elif self.backend == 'torch':
             self.cache_misses += 1
             indices, valid = self._dense_indices(points, queries)
         else:
             indices, valid = self._spatial_indices(points, queries)
         self._cached = (points.detach().clone(), queries.detach().clone(), indices, valid)
         return indices, valid
+
+    def _warp_indices(self, points, queries):
+        from importlib.metadata import version
+
+        if not points.is_cuda or torch.version.cuda is None:
+            raise ValueError('Original Warp neighborhoods require NVIDIA CUDA')
+        if version('nvidia-physicsnemo') != '2.0.0':
+            raise RuntimeError('Original Warp neighborhoods require nvidia-physicsnemo==2.0.0')
+        from physicsnemo.nn.functional.radius_search._warp_impl import radius_search_impl
+
+        with torch.no_grad():
+            # The native kernel preserves hash-grid traversal order. Counts distinguish
+            # padding from valid neighbors whose global index happens to be zero.
+            indices, _, _, counts = radius_search_impl(
+                points.contiguous(), queries.contiguous(), self.radius, self.neighbors_in_radius,
+                return_dists=False, return_points=False,
+            )
+            valid = torch.arange(self.neighbors_in_radius, device=points.device) < counts[:, None]
+            return indices.to(torch.long), valid
 
     def _dense_indices(self, points, queries):
         if len(points)>self.reference_max_points:
