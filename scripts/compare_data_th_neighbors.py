@@ -118,7 +118,7 @@ def describe(xyz, sites, output, length):
     return rows
 
 
-def atlas(xyz, sites, output, panels):
+def atlas(xyz, sites, output, panels, mesh_label="ORI full mesh"):
     figure = Figure(figsize=(14, 10.6), layout="constrained")
     FigureCanvasAgg(figure)
     axes = figure.subplots(len(sites), 3, squeeze=False)
@@ -157,7 +157,7 @@ def atlas(xyz, sites, output, panels):
             axis.set_xlabel("Neighbor rank (for display)")
     axes[0, 0].legend(loc="best", fontsize=8)
     axes[0, 2].legend(loc="best", fontsize=8)
-    figure.suptitle("ORI full mesh | BQWarp, KDTree nearest and distance stratification", fontsize=16)
+    figure.suptitle(f"{mesh_label} | BQWarp, KDTree nearest and distance stratification", fontsize=16)
     figure.savefig(panels / "neighbor_comparison.png", dpi=185)
     figure.savefig(panels / "neighbor_comparison.pdf")
 
