@@ -452,6 +452,7 @@ class GeoTransolver(Module):
         | None = None,
         geometry: Float[torch.Tensor, "batch tokens geometry_dim"] | None = None,
         time: torch.Tensor | None = None,
+        pressure_modulation: torch.Tensor | None = None,
     ) -> (
         Float[torch.Tensor, "batch tokens out_dim"]
         | tuple[Float[torch.Tensor, "batch tokens out_dim"], ...]
@@ -547,7 +548,10 @@ class GeoTransolver(Module):
 
         del local_embedding_bq
         # Pass through GALE transformer blocks with context cross-attention
-        for block in self.blocks:
+        for i, block in enumerate(self.blocks):
+            if pressure_modulation is not None:
+                gain, bias = pressure_modulation[i].to(x[0].dtype)
+                x = [value * (1 + gain) + bias for value in x]
             x = block(tuple(x), embedding_states)
 
         # Project to output dimensions: (B, N, n_hidden) -> (B, N, out_dim)

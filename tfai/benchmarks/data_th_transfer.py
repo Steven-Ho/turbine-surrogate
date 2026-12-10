@@ -19,7 +19,7 @@ from .fann_training import atomic_json
 from tfai.models._vendor.geotransolver2.domain_parallel import Domain
 from tfai.utils.torch_utils import atomic_torch_save
 
-ADAPT_PREFIXES = ("net.model.preprocess.", "net.model.context_builder.global_tokenizer.", "net.model.ln_mlp_out.")
+ADAPT_PREFIXES = ("net.model.preprocess.", "net.model.context_builder.global_tokenizer.", "net.model.ln_mlp_out.", "response_film")
 ROLE_WEIGHT = "net.model.preprocess.0.layers.0.weight"
 SCALE_FLOOR = np.array([1, 1, 1, 100, 1])
 SOURCE_MEMBERS = ("best_velocity.pt", "best.pt")
@@ -127,6 +127,28 @@ class CaseStore:
         stds = np.array([row["std"] for row in statistics])
         self.mean = np.average(means, weights=weights, axis=0)
         self.scale = np.maximum(np.sqrt(np.average(stds**2 + (means - self.mean)**2, weights=weights, axis=0)), SCALE_FLOOR)
+        self.response_method = getattr(args, "response_method", None)
+        self.outlet = None
+        self.outlet_hash = None
+        self.response_reference = None
+        if self.response_method in ("film", "outlet"):
+            pressures = [self.operating(s, c)["outlet_backpressure"] for s, c in self.splits["train"]]
+            self.pressure_center = float(np.mean(pressures))
+            self.pressure_scale = float(np.std(pressures))
+            if self.pressure_scale <= 0:
+                raise ValueError("Training backpressures must vary")
+        if self.response_method == "outlet":
+            self.outlet_hash = hashlib.sha256(args.outlet_cache.read_bytes()).hexdigest()
+            with np.load(args.outlet_cache) as outlet:
+                if str(outlet["manifest_sha256"]) != self.manifest_hash:
+                    raise ValueError("Outlet cache does not match the ORI mesh")
+                ids = outlet["outlet_ids"]
+            nodes = self.members["ORI"]["nodes"]
+            if len(ids) == 0 or ids.min() < 0 or ids.max() >= nodes:
+                raise ValueError("Invalid outlet vertices")
+            self.outlet = np.zeros(nodes, dtype=bool)
+            self.outlet[ids] = True
+        self.outlet_owned = None
         self.source = source
         self.runtime = runtime
         self.use_roles = args.roles
@@ -157,6 +179,14 @@ class CaseStore:
                 owned = self.runtime.owned(torch.from_numpy(ids)).numpy()
                 scaled = np.log1p(self.wall_distance[owned] * 1000)
                 parts.append(torch.as_tensor(scaled, device=self.runtime.device, dtype=geometry.dtype)[:, None])
+            if self.outlet is not None:
+                owned = self.runtime.owned(torch.from_numpy(ids)).numpy()
+                self.outlet_owned = torch.as_tensor(self.outlet[owned], device=self.runtime.device,
+                                                    dtype=geometry.dtype)[:, None]
+            if self.response_method == "residual":
+                owned = self.runtime.owned(torch.from_numpy(ids)).numpy()
+                reference = (self.target(scheme, 3, owned) - self.mean) / self.scale
+                self.response_reference = torch.as_tensor(reference, device=self.runtime.device, dtype=geometry.dtype)
             self.geometry_cache[scheme] = (ids, geometry, torch.cat(parts, dim=1))
             self.sample_info[scheme] = dict(nodes=len(ids), original_nodes=len(xyz),
                                           sha256=hashlib.sha256(ids.astype("<i8").tobytes()).hexdigest(),
@@ -183,11 +213,22 @@ class CaseStore:
         if self.runtime.domain:
             self.runtime.domain.full_xyz = geometry
         positions = features[None, :, :3].contiguous()
+        modulation = None
+        if self.response_method in ("film", "outlet"):
+            pressure = self.operating(scheme, case)["outlet_backpressure"] if override_pressure is None else override_pressure
+            condition = (pressure - self.pressure_center) / self.pressure_scale
+            if self.response_method == "film":
+                modulation = model.response_film * condition
+            else:
+                features = torch.cat((features, self.outlet_owned, self.outlet_owned * condition), dim=1)
         with self.runtime.autocast():
             output = model.net.model(features[None], local_positions=positions,
                                      global_embedding=self.embedding(scheme, case, override_pressure),
-                                     geometry=positions)
-        return output[0].float()
+                                     geometry=positions, pressure_modulation=modulation)
+        result = output[0].float()
+        if self.response_reference is not None:
+            result = result + self.response_reference
+        return result
 
 
 def warm_start(model, source, args, store):
@@ -298,13 +339,39 @@ def baseline(store, split):
     return rows
 
 
-def add_wall_projection(model):
+def evaluate_response_pairs(model, store):
+    runtime = store.runtime
+    model.eval()
+    ids, _, _ = store.geometry("ORI")
+    owned = runtime.owned(torch.from_numpy(ids)).numpy()
+    states = {}
+    with torch.no_grad():
+        for case in (1, 2, 5, 6):
+            actual = store.target("ORI", case, owned)[:, :3].astype(np.float64)
+            prediction = store.forward(model, "ORI", case)[:, :3].cpu().numpy() * store.scale[:3] + store.mean[:3]
+            states[case] = (actual, prediction)
+    output = {}
+    for high, low in ((1, 5), (6, 2)):
+        actual = states[high][0] - states[low][0]
+        predicted = states[high][1] - states[low][1]
+        squared = np.array([np.square(actual).sum(), np.square(predicted).sum(),
+                            np.square(predicted - actual).sum(), (actual * predicted).sum()])
+        a, p, e, dot = runtime.sum(torch.as_tensor(squared, device=runtime.device)).cpu().numpy()
+        output[f"case{high:03}_minus_case{low:03}"] = dict(
+            nodes=len(ids), relative_l2=float(np.sqrt(e/a)), amplitude_ratio=float(np.sqrt(p/a)),
+            direction_cosine=float(dot/np.sqrt(a*p)) if p else None,
+            cfd_rms_m_per_s=float(np.sqrt(a/len(ids))), predicted_rms_m_per_s=float(np.sqrt(p/len(ids))),
+        )
+    return output
+
+
+def add_wall_projection(model, channels=1):
     layers = model.net.model.preprocess[0].layers
     previous = layers[0]
-    expanded = torch.nn.Linear(previous.in_features + 1, previous.out_features)
+    expanded = torch.nn.Linear(previous.in_features + channels, previous.out_features)
     with torch.no_grad():
-        expanded.weight[:, :-1].copy_(previous.weight)
-        expanded.weight[:, -1].zero_()
+        expanded.weight[:, :-channels].copy_(previous.weight)
+        expanded.weight[:, -channels:].zero_()
         expanded.bias.copy_(previous.bias)
     layers[0] = expanded
 
@@ -319,6 +386,14 @@ def run(args, runtime):
     if store.wall_distance is not None:
         add_wall_projection(model)
         modified.append(f"{ROLE_WEIGHT}[:, -1] (wall distance)")
+    if store.response_method == "outlet":
+        add_wall_projection(model, channels=2)
+        modified.append(f"{ROLE_WEIGHT}[:, -2:] (outlet identity and pressure)")
+    if store.response_method == "film":
+        net = model.net.model
+        width = net.ln_mlp_out[0][0].normalized_shape[0]
+        model.response_film = torch.nn.Parameter(torch.zeros(len(net.blocks), 2, width))
+        modified.append("response_film (zero initialized)")
     model.to(runtime.device)
     if runtime.domain:
         runtime.domain.attach(model.net)
@@ -335,6 +410,11 @@ def run(args, runtime):
             del settings[option]
     if settings.get("slice_num") in (None, 64):
         settings.pop("slice_num", None)
+    settings.pop("outlet_cache", None)
+    if store.response_method is None:
+        settings.pop("response_method", None)
+    if store.outlet_hash is not None:
+        settings["outlet_cache_sha256"] = store.outlet_hash
     settings.pop("wall_features", None)
     if store.wall_hash is not None:
         settings["wall_features_sha256"] = store.wall_hash
@@ -457,6 +537,15 @@ def run(args, runtime):
             setup_seconds = started - loading_started
             predicted = store.forward(model, scheme, case)
             loss = ((predicted - (truth - mean) / scale).square() * loss_weights).sum() / (len(ids) * len(FIELDS))
+            if store.response_method == "delta":
+                # Cycle through four partners per case so all unordered training pairs recur.
+                partner = (case - 1 + 1 + epoch % 4) % 5 + 1
+                paired_truth = torch.as_tensor(store.target(scheme, partner, owned)[:, :3], device=runtime.device)
+                paired = store.forward(model, scheme, partner)
+                target_delta = (truth[:, :3] - paired_truth) / scale[:3]
+                model_delta = predicted[:, :3] - paired[:, :3]
+                reference = runtime.sum(target_delta.square().sum()).clamp_min(1e-12)
+                loss = loss + (model_delta - target_delta).square().sum() / reference
             loss.backward()
             for param in model.parameters():
                 if runtime.domain and param.grad is not None:
@@ -506,6 +595,8 @@ def run(args, runtime):
                                                   velocity_vector_relative_l2=fitted["training_velocity_l2"])
         if args.test:
             report["test"] = evaluate(model, store, "test", root)
+        if store.response_method:
+            report["backpressure_response"] = evaluate_response_pairs(model, store)
         if runtime.rank == 0:
             report["validation_interpolation"] = baseline(store, "validation")
             if args.test:

@@ -37,6 +37,8 @@ def main():
     parser.add_argument("--no-early-stop", action="store_true", help="use the full epoch budget")
     parser.add_argument("--train-case", type=int, choices=range(1, 6), help="single training case diagnostic")
     parser.add_argument("--wall-features", type=Path, help="ORI nearest-wall-vertex distance cache")
+    parser.add_argument("--response-method", choices=("delta", "residual", "film", "outlet"))
+    parser.add_argument("--outlet-cache", type=Path)
     parser.add_argument("--slice-num", type=int, help="override the base GeoTransolver slice count")
     parser.add_argument("--velocity-weight", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
@@ -55,6 +57,10 @@ def main():
         parser.error("Single-case and wall-feature diagnostics require --schemes ORI")
     if not 0 < args.velocity_weight < float("inf"):
         parser.error("--velocity-weight must be finite and positive")
+    if args.response_method and (args.schemes != ["ORI"] or args.train_case or args.holdout_scheme):
+        parser.error("Response experiments require the five standard ORI training cases")
+    if (args.response_method == "outlet") != (args.outlet_cache is not None):
+        parser.error("--outlet-cache is required exactly when using the outlet response method")
     if args.slice_num is not None and (args.slice_num < 1 or (args.slice_num != 64 and args.init != "random")):
         parser.error("Non-default slice counts require a positive count and --init random")
     if args.mode == "capacity" and not 1 <= args.updates < 5:

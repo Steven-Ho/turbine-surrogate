@@ -141,6 +141,25 @@ case "$stage" in
       --checkpoint "${DATA_TH_INTERIOR_CHECKPOINT:-$root/a_s42/best.pt}" --wall-cache "$wall" \
       --output "$diagnostic/case006_metrics.json"
     ;;
+  ori-response)
+    method="${DATA_TH_RESPONSE_METHOD:?Choose delta, residual, film or outlet}"
+    case "$method" in
+      delta|residual|film|outlet) ;;
+      *) echo 'Invalid DATA_TH_RESPONSE_METHOD' >&2; exit 2 ;;
+    esac
+    flags=(--response-method "$method")
+    if [[ "$method" == outlet ]]; then
+      outlet="$experiment/outlet_vertices.npz"
+      if [[ ! -f "$outlet" ]]; then
+        "${launch[@]}" scripts/prepare_data_th_outlet.py --prepared "$prepared" \
+          --raw "$DATA_TH_ROOT" --output "$outlet"
+      fi
+      flags+=(--outlet-cache "$outlet")
+    fi
+    "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 400 --freeze 10 \
+      --init transfer --lr 1e-3 --roles --no-early-stop --equal-unfreeze-lr --seed 42 \
+      "${flags[@]}" --output "$experiment/a_response_$method" "$@"
+    ;;
   ori-velocity-weight)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --nodes 0 --epochs 400 --freeze 10 \
       --init transfer --lr 1e-3 --roles --no-early-stop --equal-unfreeze-lr --seed 42 \
@@ -235,5 +254,5 @@ case "$stage" in
   fit)
     "${parallel[@]}" scripts/train_data_th.py "${common[@]}" --output "$fit_output" "$@"
     ;;
-  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-interior, ori-velocity-weight, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
+  *) echo 'DATA_TH_STAGE must be gate, single, full, ori-array, ori-node, ori-interior, ori-response, ori-velocity-weight, ori-s1, ori-thermal-response, ori-scale, ori-baseline or fit' >&2; exit 2 ;;
 esac
