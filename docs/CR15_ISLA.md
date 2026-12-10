@@ -17,6 +17,33 @@ CR15 environment for boundary preparation if needed. The existing Python 3.10
 Metax environment does not satisfy the ISLA release requirements. GPU backend
 compatibility must be checked separately on the intended hardware.
 
+## One-card runtime probe
+
+The probe uses a synthetic closed tetrahedron and needs no CR15 data. It forces
+the official reference kernels and exact boundary reads by default. On a supported
+NVIDIA runtime, save FP32 outputs, gradients, and parameters after one SGD step:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 /path/to/isla/python scripts/probe_isla_runtime.py \
+  --output runs/isla_nvidia_reference
+```
+
+Use a single card on the cluster to try the candidate runtime. To compare the
+same initial weights and tensors, copy the NVIDIA `probe.pt` to the cluster
+and pass it as `--reference`:
+
+```bash
+mkdir -p logs
+ISLA_PYTHON=/path/to/isla/python sbatch scripts/slurm_cr15_isla_probe.sh \
+  --reference /path/to/isla_nvidia_reference/probe.pt
+```
+
+Omit the reference argument for an independent environment check. The default
+cluster interpreter is the existing `turbine-metax` environment.
+`runs/cr15_isla_probe_<jobid>/status.json` records the failing stage if the
+runtime stops. After the exact-read probe passes, run a new reference with
+`--theta 1` and compare that mode separately before trying CR15.
+
 ## Boundary data
 
 Export the native fluid boundary at full surface resolution as named
