@@ -1,4 +1,4 @@
-"""Compare original NVIDIA BQWarp and portable KDTree on selected ORI vertices."""
+"""Compare original BQWarp, KDTree nearest and stratified neighborhoods on ORI."""
 import argparse
 import csv
 import json
@@ -13,10 +13,11 @@ from matplotlib.figure import Figure
 from scipy.spatial import cKDTree
 
 from tfai.benchmarks.data_th import dataset_hash, face_vertices
-from tfai.models._vendor.geotransolver2.spatial_neighbors import tree_candidates
+from tfai.models._vendor.geotransolver2.spatial_neighbors import stratified_candidates, tree_candidates
 
 SCALES = ((.05, 8), (.25, 32))
-COLORS = {"Warp": "#ce522f", "KDTree": "#176a9c"}
+COLORS = {"Warp": "#ce522f", "KDTree": "#176a9c", "Stratified": "#238653"}
+MARKERS = {"Warp": "o", "KDTree": "+", "Stratified": "x"}
 
 
 def select_points(xyz, roles, raw_file, metadata):
@@ -88,8 +89,12 @@ def query(xyz, selected, origin, length):
         if not torch.equal(raw, mapping[0]):
             raise RuntimeError("The BQWarp dispatch did not match the native Warp kernel")
         kd_indices, _ = tree_candidates(points, q, radius, cap)
+        stratified = stratified_candidates(points, q, radius, cap)
         raw, counts = raw.cpu().numpy(), counts.cpu().numpy()
-        output.append([{"Warp": wa[:n], "KDTree": kd[kd >= 0]} for wa, n, kd in zip(raw, counts, kd_indices)])
+        output.append([
+            {"Warp": wa[:n], "KDTree": kd[kd >= 0], "Stratified": st[st >= 0]}
+            for wa, n, kd, st in zip(raw, counts, kd_indices, stratified)
+        ])
     return output
 
 
@@ -105,7 +110,9 @@ def describe(xyz, sites, output, length):
                 axial = shift @ np.array(site["normal"])
                 rows.append(dict(site=site["name"], query_id=site["index"], backend=name,
                                  radius_mm=radius*length*1000, cap=cap, neighbors=len(ids),
-                                 shared=common, fsi_distance_mm=site["fsi_distance_mm"],
+                                 shared=common, shared_with_kdtree=len(np.intersect1d(ids, neighbors["KDTree"])),
+                                 within_0_5_mm=int(np.count_nonzero(distances <= .5)),
+                                 fsi_distance_mm=site["fsi_distance_mm"],
                                  farthest_mm=float(distances.max()), normal_span_mm=float(np.ptp(axial)),
                                  self_returned=bool(site["index"] in ids), node_ids=ids.tolist()))
     return rows
@@ -125,13 +132,13 @@ def atlas(xyz, sites, output, panels):
                 geo["distance"][j, backend] = np.sort(np.linalg.norm(offsets, axis=1))
         for j in range(2):
             axis = axes[i, j]
-            for backend, (marker, size) in {"Warp": ("o", 28), "KDTree": ("+", 42)}.items():
-                axis.scatter(*geo["normal"][j, backend].T, c=COLORS[backend], label=backend, s=size,
+            for backend, marker in MARKERS.items():
+                axis.scatter(*geo["normal"][j, backend].T, c=COLORS[backend], label=backend, s=35,
                              marker=marker, alpha=.85, linewidths=.9)
             axis.scatter(0, 0, marker="*", color="#161616", s=65, zorder=5, label="Query")
             axis.axvline(0, lw=.45, color="0.76")
             axis.axhline(0, lw=.45, color="0.76")
-            axis.set_aspect("equal", adjustable="datalim")
+            axis.set_aspect("equal", adjustable="box")
             axis.set_title(f"{site['name']} | K={SCALES[j][1]}")
             if j == 0:
                 axis.set_ylabel("Near-wall normal proxy (mm)" if site["near_wall"] else "Radial offset (mm)")
@@ -150,7 +157,7 @@ def atlas(xyz, sites, output, panels):
             axis.set_xlabel("Neighbor rank (for display)")
     axes[0, 0].legend(loc="best", fontsize=8)
     axes[0, 2].legend(loc="best", fontsize=8)
-    figure.suptitle("ORI full mesh | Original BQWarp vs. KDTree neighborhood selection", fontsize=16)
+    figure.suptitle("ORI full mesh | BQWarp, KDTree nearest and distance stratification", fontsize=16)
     figure.savefig(panels / "neighbor_comparison.png", dpi=185)
     figure.savefig(panels / "neighbor_comparison.pdf")
 
@@ -164,24 +171,24 @@ def zoom_near_wall(xyz, sites, output, directory):
         normal, tangent = np.array(site["normal"]), np.array(site["tangent"])
         for j, (_, cap) in enumerate(SCALES):
             ax = axes[i, j]
-            warp_visible = 0
-            for method, marker in (("Warp", "o"), ("KDTree", "+")):
+            counts = []
+            for method, marker in MARKERS.items():
                 ids = output[j][i][method]
                 offsets = (xyz[ids] - xyz[site["index"]]) * 1000
                 local = offsets[np.linalg.norm(offsets, axis=1) <= limit_mm]
-                if method == "Warp":
-                    warp_visible = len(local)
-                ax.scatter(local @ tangent, local @ normal, color=COLORS[method], marker=marker, s=52)
+                counts.append(str(len(local)))
+                ax.scatter(local @ tangent, local @ normal, color=COLORS[method], marker=marker, s=52, label=method)
             ax.scatter(0, 0, marker="*", color="#161616", s=60, zorder=5)
             ax.axhline(0, lw=.45, color="0.76")
             ax.axvline(0, lw=.45, color="0.76")
             ax.set(xlim=(-limit_mm, limit_mm), ylim=(-limit_mm, limit_mm), aspect="equal",
-                   title=f"{site['name']} | K={cap} | Warp inside: {warp_visible}")
+                   title=f"{site['name']} | K={cap} | " + " / ".join(counts))
             if j == 0:
                 ax.set_ylabel("Near-wall normal proxy (mm)")
             if i == 2:
                 ax.set_xlabel("Local tangential offset (mm)")
-    figure.suptitle("Near-wall zoom | neighbors within 0.50 mm in 3D | blue: KDTree, orange: Warp")
+    figure.suptitle("Near-wall zoom | neighbors within 0.50 mm in 3D | counts: Warp / KDTree / Stratified")
+    axes[0, 0].legend(loc="best", fontsize=8)
     figure.savefig(directory / "neighbor_near_wall_zoom.png", dpi=170)
 
 
