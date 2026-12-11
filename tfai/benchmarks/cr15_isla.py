@@ -11,7 +11,7 @@ from torch import nn
 from .cr15 import CR15Normalizer
 
 UPSTREAM_VERSION = "2.3.0"
-SCALES = {"small": (32, 2, 8), "base": (128, 4, 32), "large": (256, 8, 64)}
+SCALES = {"small": (32, 2, 8), "base": (128, 4, 32), "large": (256, 8, 64), "matched": (104, 3, 32)}
 
 
 def read_boundary(path, patch_names):

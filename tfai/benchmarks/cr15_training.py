@@ -44,6 +44,16 @@ def synchronize(device):
     if device.type=='cuda':torch.cuda.synchronize(device)
 
 
+def predict_queries(model, forward, norm, sample, rows, device):
+    subset = subset_queries(sample, rows)
+    if getattr(model, 'name', None) == 'ISLA':
+        return subset, forward(model_input(model, norm, subset, device))
+    prediction = forward(model_input(model, norm, sample, device))
+    if not isinstance(rows, slice):
+        prediction = prediction.index_select(0, torch.as_tensor(rows, device=device))
+    return subset, prediction
+
+
 def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False,objective=None):
     rank,world=topology();store=CR15Store(prepared['paths'][split]);channels=len(FIELDS)
     if not len(store):return None
@@ -57,8 +67,7 @@ def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False,obje
             if index<len(store):
                 sample = store[index]
                 query = query_rows(42, 0, index, len(sample['coordinates']), cap)
-                sample = subset_queries(sample, query)
-                prediction=model(model_input(model,norm,sample,device))
+                sample, prediction = predict_queries(model, model, norm, sample, query, device)
                 if prediction.shape!=sample['targets'].shape or not torch.isfinite(prediction).all():raise ValueError('Invalid prediction')
                 target=norm.target(sample,device)
                 normalized_sse=float((prediction-target).double().square().sum())
@@ -136,15 +145,16 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     cosine = config.get('lr_schedule') == 'cosine'
     rank,world=topology();last=folder/'last.pt';best_path=folder/'best.pt'
     name=config.get('model','GeoTransolver')
-    query_cap = config.get('isla_train_queries', 0) if name == 'ISLA' else 0
+    query_cap = config.get('isla_train_queries', 0) if name == 'ISLA' else config.get('geo_train_queries', 0)
     if world>config['batch_cases']:raise ValueError('GPU count exceeds configured global batch_cases')
     if not resume and (last.exists() or best_path.exists()):raise ValueError('Existing experiment: use --resume or a new output')
     saved=torch.load(last,map_location='cpu',weights_only=False) if resume else None
     if saved:
         if saved.get('schema')!='cr15-training-v1' or saved['cache_identity']!=prepared['identity']:
             raise ValueError('Checkpoint/cache identity differs')
-        if config.get('isla_eval_queries', 0) != saved['config'].get('isla_eval_queries', 0):
-            raise ValueError('Resume configuration changed: isla_eval_queries')
+        for key in ('isla_eval_queries', 'geo_train_queries', 'geo_eval_queries'):
+            if config.get(key, 0) != saved['config'].get(key, 0):
+                raise ValueError('Resume configuration changed: ' + key)
         if cosine != (saved['config'].get('lr_schedule') == 'cosine'):
             raise ValueError('Resume configuration changed: lr_schedule')
         if saved['config'].get('track_velocity',False) and not config.get('track_velocity',False):raise ValueError('Resume configuration changed: track_velocity')
@@ -169,6 +179,11 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                     +prepared['contract']['boundary_names']),folder/'configuration.json')
     set_global_seed(config['seed'])
     model=make_model(prepared,config,saved).to(device)
+    if name == 'GeoTransolver':
+        model.eval_query_cap = config.get('geo_eval_queries', 0)
+    if rank == 0:
+        trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        print(f'CR15 {name} trainable_parameters={trainable}', flush=True)
     if saved:model.load_state_dict(saved['state_dict'],strict=True)
     ddp=DDP(model,device_ids=[device.index] if device.type=='cuda' else None) if world>1 else None
     guard=GradientGuard(config) if any(key in config for key in STABILITY_KEYS) else None
@@ -326,8 +341,8 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                         if slot<len(selected):
                             index = selected[slot]
                             rows = rows_by_case[index]
-                            sample = subset_queries(stores['train'][index], rows)
-                            prediction=(ddp or model)(model_input(model,norm,sample,device))
+                            sample, prediction = predict_queries(
+                                model, ddp or model, norm, stores['train'][index], rows, device)
                             target=norm.target(sample,device)
                             squared=(prediction-target).square().sum()
                             if objective is not None:
@@ -335,9 +350,9 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                                 local_sse=region_sse(prediction,target,roles)
                         else:
                             index = order[0]
-                            dummy = subset_queries(stores['train'][index],
-                                                   query_rows(config['seed'], epoch, index, case_sizes[index], query_cap))
-                            prediction=(ddp or model)(model_input(model,norm,dummy,device))
+                            rows = query_rows(config['seed'], epoch, index, case_sizes[index], query_cap)
+                            _, prediction = predict_queries(
+                                model, ddp or model, norm, stores['train'][index], rows, device)
                             squared=prediction.sum()*0.
                             if objective is not None:local_sse=prediction.new_zeros((5,5))+squared
                         # DDP divides gradients by world; undo that once, including tail batches.

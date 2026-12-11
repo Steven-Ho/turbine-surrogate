@@ -200,3 +200,32 @@ geometry, boundary labels, or decimation settings change.
 CR15_ISLA_BOUNDARY_ROOT=runs/EXISTING_RUN/boundaries \
   bash scripts/submit_cr15_isla_train.sh --learning-rate 0.001 --beta2 0.95
 ```
+
+### Parameter- and supervision-matched comparison with GeoTransolver
+
+Run from the cluster checkout with the completed single-type MAP boundary
+cache from a previous ISLA run.
+
+```bash
+bash scripts/submit_cr15_isla_geo_matched.sh runs/EXISTING_RUN/boundaries
+```
+
+This submits two independent jobs with no Slurm dependency, each requesting
+two exclusive eight-GPU nodes. Both train from fresh weights for 400 epochs
+with global batch 16, seed 42, FP32, Adam at LR 0.001 with betas (0.9, 0.95),
+the same plateau scheduler and the same normalized five-field MSE.
+ISLA uses width 104, three layers and 32 slices, with 787,064 trainable
+parameters for this boundary schema. GeoTransolver base has 798,953.
+
+Both jobs supervise the same 2,048 nodes per case and epoch and score the
+same fixed 4,096 nodes per validation, test and baseline case. GeoTransolver
+still sees the full point cloud, without point-type features. ISLA sees
+the cached boundary mesh and evaluates only the chosen queries. These inputs
+retain each architecture's geometry representation. The comparison matches
+supervised points and optimizer updates. Each architecture can have different
+wall time and memory use.
+
+Use `--dry-run` before the boundary path to inspect both submissions. Set
+`CR15_MATCH_TRAIN_QUERIES` and `CR15_MATCH_EVAL_QUERIES` to change the shared
+budgets. The run root contains `jobs.tsv` and two model output directories
+under `isla/` and `geo/`. Each contains MSE- and velocity-selected reports.

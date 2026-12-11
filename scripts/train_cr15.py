@@ -49,11 +49,13 @@ def main():
     p.add_argument('--isla-boundary-root', type=Path, help='Named, oriented boundary meshes for CR15 ISLA')
     p.add_argument('--isla-boundary-tokens', type=int, default=8192)
     p.add_argument('--isla-chunk-pairs', type=int, default=1048576)
+    p.add_argument('--geo-train-queries', type=int, default=0, help='Supervised nodes per case; full geometry remains the input')
+    p.add_argument('--geo-eval-queries', type=int, default=0, help='Fixed evaluation nodes per case; full geometry remains the input')
     p.add_argument('--isla-eval-queries', type=int, default=0, help='Fixed per-case evaluation query count; 0 uses the full case')
     p.add_argument('--isla-train-queries', type=int, default=2048, help='Per-case training queries; 0 uses the full case')
     p.add_argument('--ablation', choices=('full', 'no-neighbors', 'no-gale', 'nodewise'), default='full')
     p.add_argument('--neighbor-policy', choices=('nearest', 'stratified', 'warp-cpu'), default='nearest')
-    p.add_argument('--scale',choices=['small','base','large'],default='base')
+    p.add_argument('--scale',choices=['small','base','large','matched'],default='base')
     p.add_argument('--amp',choices=['off','bf16'],default='bf16')
     p.add_argument('--epochs',type=int,default=400)
     p.add_argument('--epoch-budget',type=int,default=0)
@@ -82,6 +84,12 @@ def main():
     if args.lr_patience<0 or args.lr_cooldown<0 or not 0<args.lr_factor<1 or args.lr_threshold<0:p.error('Invalid LR scheduler settings')
     if args.grid<32 or args.grid%16:p.error('UNet grid must be >=32 and divisible by 16')
     if min(args.pod_rank,args.geometry_bins,args.graph_owner_nodes,args.graph_edge_chunk)<1:p.error('Model sizes must be positive')
+    if args.scale == 'matched' and args.model != 'ISLA':
+        p.error('The matched scale is specific to ISLA')
+    if min(args.geo_train_queries, args.geo_eval_queries) < 0 or (
+        args.model != 'GeoTransolver' and (args.geo_train_queries or args.geo_eval_queries)
+    ):
+        p.error('GeoTransolver query caps require --model GeoTransolver and nonnegative counts')
     if args.model == 'ISLA':
         if not args.isla_boundary_root or min(args.isla_boundary_tokens, args.isla_chunk_pairs) < 1 or min(args.isla_train_queries, args.isla_eval_queries) < 0:
             p.error('ISLA requires --isla-boundary-root and valid query/boundary budgets')
@@ -137,6 +145,9 @@ def main():
             for key in STABILITY_KEYS:config.pop(key)
         if not args.grad_recovery:
             for key in RECOVERY_KEYS:config.pop(key)
+        for key in ('geo_train_queries', 'geo_eval_queries'):
+            if not config[key]:
+                config.pop(key)
         if not args.isla_eval_queries:config.pop('isla_eval_queries', None)
         if args.isla_backend == 'official':config.pop('isla_backend', None)
         if args.model != 'ISLA':
