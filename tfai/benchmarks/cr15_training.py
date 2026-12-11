@@ -126,6 +126,7 @@ def subset_queries(sample, rows):
 
 
 def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_file):
+    cosine = config.get('lr_schedule') == 'cosine'
     rank,world=topology();last=folder/'last.pt';best_path=folder/'best.pt'
     name=config.get('model','GeoTransolver')
     query_cap = config.get('isla_train_queries', 0) if name == 'ISLA' else 0
@@ -135,6 +136,8 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     if saved:
         if saved.get('schema')!='cr15-training-v1' or saved['cache_identity']!=prepared['identity']:
             raise ValueError('Checkpoint/cache identity differs')
+        if cosine != (saved['config'].get('lr_schedule') == 'cosine'):
+            raise ValueError('Resume configuration changed: lr_schedule')
         if saved['config'].get('track_velocity',False) and not config.get('track_velocity',False):raise ValueError('Resume configuration changed: track_velocity')
         migration=config.get('grad_recovery',False) and not saved['config'].get('grad_recovery',False)
         for key,value in config.items():
@@ -143,6 +146,8 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             if key=='patience' and config['epochs']>saved['config']['epochs'] and value>=saved['config']['patience']:continue
             if key not in ['epochs','threads'] and saved['config'].get(key)!=value:
                 raise ValueError('Resume configuration changed: '+key)
+        if cosine and config['epochs'] != saved['config']['epochs']:
+            raise ValueError('Cosine resume requires the original epoch budget')
         if saved['completed_epochs']>config['epochs']:raise ValueError('Target epochs precede checkpoint')
     norm=CR15Normalizer(prepared,config.get('point_types',False))
     enhanced=any(key in config for key in ['point_types','loss_mode','field_weights'])
@@ -162,9 +167,15 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         optimizer=LayerClippedAdam(model.named_parameters(),ratio=config['update_clip'],param_floor=config.get('update_param_floor',.001),
                                   lr=config['learning_rate'],betas=(config['beta1'],config['beta2']))
     else:optimizer=torch.optim.Adam(model.parameters(),lr=config['learning_rate'],betas=(config['beta1'],config['beta2']))
-    scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer,mode='min',factor=config['lr_factor'],
-        patience=config['lr_patience'],threshold=config['lr_threshold'],threshold_mode='rel',
-        cooldown=config['lr_cooldown'],min_lr=config['min_lr'])
+    if cosine:
+        updates_per_epoch = math.ceil(len(prepared['paths']['train']) / config['batch_cases'])
+        total_updates = config['epochs'] * updates_per_epoch
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=max(1, total_updates - 1), eta_min=config['min_lr'])
+    else:
+        scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer,mode='min',factor=config['lr_factor'],
+            patience=config['lr_patience'],threshold=config['lr_threshold'],threshold_mode='rel',
+            cooldown=config['lr_cooldown'],min_lr=config['min_lr'])
     epoch=position=step=bad=0;best=math.inf;history=[];pending_sum=0.;pending_elements=0;elapsed=0.
     pending_region_sse=np.zeros((5,5));pending_region_counts=np.zeros(5)
     set_global_seed(config['seed']+rank)
@@ -243,6 +254,8 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                 print(f"CR15 ablation={config.get('ablation', 'full')} neighbor_policy={config.get('neighbor_policy', 'nearest')} "
                       f"parameters={sum(p.numel() for p in model.parameters())}", flush=True)
             print(f'CR15 cache reused: train={len(stores["train"])} valid={len(stores["valid"])} test={len(stores["test"])} baseline={len(stores["baseline"])}; train-only statistics; no raw-file scan',flush=True)
+            if cosine:
+                print(f'LR schedule: cosine over {total_updates} optimizer updates, min_lr={config["min_lr"]}', flush=True)
             print(f'Adam lr={optimizer.param_groups[0]["lr"]} betas={optimizer.param_groups[0]["betas"]}; LR patience={config["lr_patience"]} threshold={config["lr_threshold"]}',flush=True)
         if rank==0 and objective is not None:
             print(f'CR15 role inputs={config.get("point_types",False)}; loss_mode={objective.mode}; region_weights={objective.regions.tolist()}; field_weights={objective.fields.tolist()}; selection remains unweighted validation normalized MSE',flush=True)
@@ -344,8 +357,11 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                     decision['skip']=skip
                     if skip and decision['reason'] is None:decision['reason']='other_rank'
                     if not skip and (not finite_loss or not math.isfinite(raw_norm)):raise ValueError('Nonfinite training loss/gradient')
+                lr_used = optimizer.param_groups[0]["lr"]
                 if not skip:
                     optimizer.step()
+                    if cosine and scheduler.last_epoch < total_updates - 1:
+                        scheduler.step()
                     layer_stats=getattr(optimizer,'last_update_stats',None)
                 else:optimizer.zero_grad(set_to_none=True)
                 if guard is not None:guard.record(raw_norm,skip,layer_stats)
@@ -359,7 +375,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
                     print('CR15 stability '+json.dumps(dict(epoch=epoch+1,step=step,**decision,
                         **guard.summary(),update=layer_stats),allow_nan=False),flush=True)
                 if rank==0 and (step%config['log_every']==0 or position==len(order)):
-                    print(f'CR15 {name} epoch={epoch+1}/{config["epochs"]} batch={math.ceil(position/config["batch_cases"])}/{math.ceil(len(order)/config["batch_cases"])} step={step} cases={position}/{len(order)} batch_cases={len(selected)} loss={float(total_squared)/elements:.7g} lr={optimizer.param_groups[0]["lr"]:.4g} rank0_seconds={time.perf_counter()-batch_started:.3f} peak_GiB={capacity()["gpu_peak_GiB"]:.3f}',flush=True)
+                    print(f'CR15 {name} epoch={epoch+1}/{config["epochs"]} batch={math.ceil(position/config["batch_cases"])}/{math.ceil(len(order)/config["batch_cases"])} step={step} cases={position}/{len(order)} batch_cases={len(selected)} loss={float(total_squared)/elements:.7g} lr={lr_used:.4g} rank0_seconds={time.perf_counter()-batch_started:.3f} peak_GiB={capacity()["gpu_peak_GiB"]:.3f}',flush=True)
                 if rank==0 and objective is not None and (step%config['log_every']==0 or position==len(order)):
                     print(f'CR15 objective step={step} weighted_loss={float((batch_sse*coefficients).sum()):.7g} region_nodes={batch_counts.tolist()}',flush=True)
                 if recovery is not None:
@@ -375,7 +391,9 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
             if max_updates is not None and updates>=max_updates:return interrupted('update_budget')
             valid=evaluate(model,norm,prepared,'valid',device,stop=wants_stop,objective=objective)
             if valid is None:return interrupted('signal_or_stop_file')
-            value=valid['normalized_mse'];scheduler.step(value);epoch+=1;position=0
+            value=valid['normalized_mse']
+            if not cosine:scheduler.step(value)
+            epoch+=1;position=0
             improved=value<best
             if improved:best=value;bad=0
             else:bad+=1

@@ -65,6 +65,7 @@ def main():
     p.add_argument('--threads',type=int,default=4)
     p.add_argument('--learning-rate',type=float,default=1e-4)
     p.add_argument('--beta1',type=float,default=.9);p.add_argument('--beta2',type=float,default=.999)
+    p.add_argument('--lr-schedule', choices=('plateau', 'cosine'), default='plateau')
     p.add_argument('--lr-patience',type=int,default=20);p.add_argument('--lr-factor',type=float,default=.5)
     p.add_argument('--lr-threshold',type=float,default=.001);p.add_argument('--lr-cooldown',type=int,default=5)
     p.add_argument('--min-lr',type=float,default=1e-6);p.add_argument('--patience',type=int,default=60)
@@ -97,6 +98,7 @@ def main():
     if args.loss_mode!='regional' and args.region_weights!=DEFAULT_REGION_WEIGHTS:p.error('Custom region weights require --loss-mode regional')
     if not 1<=args.grad_warmup<=args.grad_window or args.max_consecutive_skips<1:p.error('Invalid gradient history/skip counts')
     if not all(math.isfinite(x) for x in [args.grad_multiplier,args.grad_mad_factor,args.update_clip,args.update_param_floor]) or args.grad_multiplier<=1 or args.grad_mad_factor<=0 or args.update_clip<0 or args.update_param_floor<=0:p.error('Invalid stability threshold')
+    if args.lr_schedule == 'cosine' and args.grad_recovery:p.error('Cosine schedule does not support gradient recovery')
     if args.grad_recovery and not args.adaptive_grad_skip:p.error('--grad-recovery requires --adaptive-grad-skip')
     if not 0<args.recovery_factor<1 or min(args.recovery_limit,args.recovery_interval)<1:p.error('Invalid recovery settings')
     torch.set_num_threads(args.threads)
@@ -128,6 +130,7 @@ def main():
                 if key.startswith('isla_'): del config[key]
         if args.ablation == 'full':config.pop('ablation')
         if args.neighbor_policy == 'nearest':config.pop('neighbor_policy')
+        if args.lr_schedule == 'plateau':config.pop('lr_schedule')
         if not args.track_velocity:config.pop('track_velocity')
         enhanced=args.point_types or args.loss_mode=='regional' or args.field_weights!=DEFAULT_FIELD_WEIGHTS
         if not enhanced:
