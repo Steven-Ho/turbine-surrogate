@@ -2,6 +2,7 @@
 import argparse
 from copy import deepcopy
 from importlib.metadata import PackageNotFoundError, version
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 import sys
@@ -26,6 +27,20 @@ def installed_version(name):
         return None
 
 
+def load_portable_model():
+    # The synthetic probe only needs the vendored Torch backend. Importing tfai
+    # would also initialize the dataset readers and their VTK/OpenGL dependencies.
+    package = Path(__file__).resolve().parents[1] / "tfai/models/_vendor/isla_torch"
+    spec = spec_from_file_location("_isla_probe_backend", package / "__init__.py",
+                                   submodule_search_locations=[str(package)])
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load portable ISLA from {package}")
+    module = module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.ISLA, module.Mesh
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("official", "portable"), default="official")
@@ -48,7 +63,7 @@ def main():
         report.update(torch=str(torch.__version__), cuda_build=torch.version.cuda, hip_build=torch.version.hip)
         stage = "isla-import"
         if args.backend == "portable":
-            from tfai.models._vendor.isla_torch import ISLA, Mesh
+            ISLA, Mesh = load_portable_model()
         else:
             import physicsnemo
             from physicsnemo.experimental.models.isla import ISLA
