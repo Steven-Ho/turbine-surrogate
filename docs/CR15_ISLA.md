@@ -88,6 +88,25 @@ The second job uses one Metax GPU, depends on successful completion of the CPU
 job, and compares against its `reference-exact/probe.pt`. The run root records
 both IDs in `jobs.tsv` and both stages record `status.json`.
 
+## Single-card capacity on a native CR15 case
+
+```bash
+bash scripts/submit_cr15_isla_capacity.sh /path/to/CR15S_0001.cgns
+```
+
+A CPU job extracts the closed exterior of the native fluid volume and produces
+a coarsened, topology-preserving surface alongside the full surface. The
+dependent GPU job uses one Metax card and benchmarks 16, 64 and 256 nested
+native fluid cell-centre queries on both surfaces with the portable FP32 model.
+Pass `--queries` or `--surfaces` after the CGNS path to change the tested sizes.
+
+Each case is timed from fresh weights for one forward and one backward/SGD
+step. The probe treats the exterior as one boundary and uses squared output
+only to drive backward. It measures capacity, not CFD accuracy or the
+correctness of physical boundary-condition labels. Read `mesh/geometry.json`
+and `probe/status.json` under the run root for actual triangle counts, time
+and peak allocated GPU memory.
+
 ## Boundary data
 
 Export the native fluid boundary at full surface resolution as named
