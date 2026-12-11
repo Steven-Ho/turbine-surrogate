@@ -154,7 +154,37 @@ choose the training budget. Use `--track-velocity` for velocity-selected
 checkpoints and `torchrun` with the same CR15 entry point for DDP. Training
 samples query points reproducibly by case and epoch according to
 `--isla-train-queries`; set it to 0 to train on every point. Validation and test
-always evaluate every original point. The number of boundary tokens and
+evaluate every original point by default. Set `--isla-eval-queries` to use a
+fixed, reproducible subset per case in validation, test and baseline evaluation. The number of boundary tokens and
 `--isla-chunk-pairs` control cost independently of query sampling. The model
 uses a shared velocity scale internally and maps the outputs back to the
 established CR15 normalized target representation for loss and scoring.
+
+### Full CR15 split on Metax
+
+From the project root on the cluster, submit the boundary preparation and
+dependent training jobs together.
+
+```bash
+bash scripts/submit_cr15_isla_train.sh "$HOME/Dataset/CR15_stator_400_MAP_results/"
+```
+
+The launcher uses the existing prepared CR15 split at
+`runs/cr15_prepared_v1`. Set `CR15_PREPARED` to use another prepared cache.
+The CPU job extracts and validates the closed exterior of every prepared case
+and retains approximately 5% of its original triangles. It gives every
+triangle the same boundary type. The job needs the native MAP volume for
+every case in the split.
+
+The training job starts after successful preparation. It uses two exclusive
+nodes with eight GPUs each, portable ISLA small in FP32, fresh weights, seed
+42, and a budget of 400 epochs. It draws up to 256 training queries per case
+and epoch. Each validation, test and baseline case uses up to 1,024 fixed
+points. The target is the existing five CFD fields. The velocity-selected
+report therefore describes sampled query points across the full prepared
+split. Use the full-surface, named boundary exports described above when
+testing physically distinct boundary inputs.
+
+The launcher prints both Slurm IDs and the run directory. Find the IDs in
+`jobs.tsv`, geometry counts in `boundaries/summary.json`, Slurm output in
+`logs/cr15_isla_train_<job-id>.out`, and scores in `ISLA/report_velocity.json`.

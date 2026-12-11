@@ -63,21 +63,7 @@ def read_cgns_volume(path):
     return domains[0]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mesh", "--cgns", dest="mesh", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--coarse-fraction", type=float, default=.05)
-    args = parser.parse_args()
-    if not 0 < args.coarse_fraction < 1:
-        parser.error("--coarse-fraction must lie between zero and one")
-    if not args.mesh.is_file():
-        parser.error(f"Cannot read {args.mesh}")
-
-    is_map = args.mesh.suffix.lower() == ".xyz"
-    if not is_map and args.mesh.suffix.lower() != ".cgns":
-        parser.error("Expected a native MAP inmeshcfd.xyz or CGNS file")
-    volume = read_map_volume(args.mesh) if is_map else read_cgns_volume(args.mesh)
+def boundary_surfaces(volume, is_map, coarse_fraction):
     exterior = vtk.vtkDataSetSurfaceFilter()
     exterior.SetInputData(volume)
     triangulate = vtk.vtkTriangleFilter()
@@ -95,18 +81,37 @@ def main():
         full_surface = normals.GetOutput()
     decimate = vtk.vtkDecimatePro()
     decimate.SetInputData(full_surface)
-    decimate.SetTargetReduction(1 - args.coarse_fraction)
+    decimate.SetTargetReduction(1 - coarse_fraction)
     decimate.PreserveTopologyOn()
     decimate.SplittingOff()
     decimate.BoundaryVertexDeletionOff()
     decimate.Update()
+    return full_surface, decimate.GetOutput()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mesh", "--cgns", dest="mesh", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--coarse-fraction", type=float, default=.05)
+    args = parser.parse_args()
+    if not 0 < args.coarse_fraction < 1:
+        parser.error("--coarse-fraction must lie between zero and one")
+    if not args.mesh.is_file():
+        parser.error(f"Cannot read {args.mesh}")
+
+    is_map = args.mesh.suffix.lower() == ".xyz"
+    if not is_map and args.mesh.suffix.lower() != ".cgns":
+        parser.error("Expected a native MAP inmeshcfd.xyz or CGNS file")
+    volume = read_map_volume(args.mesh) if is_map else read_cgns_volume(args.mesh)
+    full_surface, coarse_surface = boundary_surfaces(volume, is_map, args.coarse_fraction)
     centres = vtk.vtkCellCenters()
     centres.SetInputData(volume)
     centres.Update()
     queries = vtk_to_numpy(centres.GetOutput().GetPoints().GetData()).astype(np.float32)
     metadata = {"case": args.mesh.parent.name if is_map else args.mesh.stem, "query_pool": len(queries), "surfaces": {}}
     arrays = {"queries": queries}
-    for name, mesh in (("coarse", decimate.GetOutput()), ("full", full_surface)):
+    for name, mesh in (("coarse", coarse_surface), ("full", full_surface)):
         xyz, faces, enclosed = check_surface(mesh)
         arrays[f"{name}_points"] = xyz
         arrays[f"{name}_triangles"] = faces

@@ -65,6 +65,7 @@ class CR15ISLA(nn.Module):
 
         self.mesh_type = Mesh
         self.amp = config["amp"]
+        self.eval_query_cap = config.get("isla_eval_queries", 0)
         norm = CR15Normalizer(prepared)
         self.global_names = tuple(prepared["contract"]["boundary_names"])
         self.register_buffer("condition_scale", torch.tensor(norm.boundary_scale), persistent=False)

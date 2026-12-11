@@ -47,6 +47,7 @@ def synchronize(device):
 def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False,objective=None):
     rank,world=topology();store=CR15Store(prepared['paths'][split]);channels=len(FIELDS)
     if not len(store):return None
+    cap = getattr(model, 'eval_query_cap', 0)
     model.eval();totals=np.zeros(channels*4+3,dtype='float64');rows=[]
     region_totals=np.zeros((5,5));region_counts=np.zeros(5)
     with torch.inference_mode():
@@ -54,12 +55,15 @@ def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False,obje
             if stop():return None
             index=start+rank
             if index<len(store):
-                sample=store[index];prediction=model(model_input(model,norm,sample,device))
+                sample = store[index]
+                query = query_rows(42, 0, index, len(sample['coordinates']), cap)
+                sample = subset_queries(sample, query)
+                prediction=model(model_input(model,norm,sample,device))
                 if prediction.shape!=sample['targets'].shape or not torch.isfinite(prediction).all():raise ValueError('Invalid prediction')
                 target=norm.target(sample,device)
                 normalized_sse=float((prediction-target).double().square().sum())
                 if objective is not None:
-                    roles=torch.as_tensor(norm.roles(sample['source']).astype('int64'),device=device)
+                    roles=torch.as_tensor(norm.roles(sample['source'])[query].astype('int64'),device=device)
                     region_totals+=region_sse(prediction.double(),target.double(),roles).cpu().numpy()
                     region_counts+=np.bincount(roles.cpu().numpy(),minlength=5)
                 physical=norm.decode(prediction);truth=sample['targets'];n=len(truth)
@@ -89,6 +93,8 @@ def evaluate(model,norm,prepared,split,device,output=None,stop=lambda:False,obje
         vrmse=[float(math.sqrt(a/b)) if b>0 else None for a,b in zip(sse,denominator)],
         velocity_vector_relative_l2=float(math.sqrt(sse[:3].sum()/square[:3].sum())) if square[:3].sum()>0 else None,
         samples=sorted(all_rows,key=lambda row:row['source']))
+    if cap:
+        result['query_cap_per_case'] = cap
     if objective is not None:
         packed=reduce_sum(torch.tensor(np.r_[region_totals.ravel(),region_counts],device=device)).cpu().numpy()
         result['training_objective']=objective.summary(packed[:25].reshape(5,5),packed[25:])
@@ -122,7 +128,8 @@ def query_rows(seed, epoch, case, nodes, cap):
 def subset_queries(sample, rows):
     if isinstance(rows, slice):
         return sample
-    return dict(sample, coordinates=sample['coordinates'][rows], targets=sample['targets'][rows])
+    return dict(sample, coordinates=sample['coordinates'][rows], targets=sample['targets'][rows],
+                original_node_ids=sample['original_node_ids'][rows])
 
 
 def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_file):
@@ -136,6 +143,8 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     if saved:
         if saved.get('schema')!='cr15-training-v1' or saved['cache_identity']!=prepared['identity']:
             raise ValueError('Checkpoint/cache identity differs')
+        if config.get('isla_eval_queries', 0) != saved['config'].get('isla_eval_queries', 0):
+            raise ValueError('Resume configuration changed: isla_eval_queries')
         if cosine != (saved['config'].get('lr_schedule') == 'cosine'):
             raise ValueError('Resume configuration changed: lr_schedule')
         if saved['config'].get('track_velocity',False) and not config.get('track_velocity',False):raise ValueError('Resume configuration changed: track_velocity')
@@ -433,7 +442,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
         report=dict(state='complete',model=name,dataset='CR15',completed_epochs=epoch,
             optimizer_steps=guard.applied if guard is not None else step,best_epoch=checkpoint['completed_epochs'],fields=FIELDS,units=UNITS,config=config,
             training_seconds=training_seconds,early_stopped=bad>=config['patience'],capacity=stats,
-            cache_identity=prepared['identity'],selection='Minimum complete-validation normalized MSE; test/baseline only after selection',
+            cache_identity=prepared['identity'],selection='Minimum validation normalized MSE; test/baseline only after selection',
             label_quality=prepared['contract']['label_quality'],near_wall_metrics_available=False,**metrics)
         if guard is not None:report['stability']=guard.summary()
         if recovery is not None:report['gradient_recoveries']=recovery.events
