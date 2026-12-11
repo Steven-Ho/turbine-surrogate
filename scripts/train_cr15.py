@@ -1,5 +1,6 @@
 """Train seven models on prepared A-grade CR15 five-field caches."""
 import argparse
+import json
 from datetime import timedelta
 import os
 from pathlib import Path
@@ -119,6 +120,17 @@ def main():
             if 'error' in packet[0]:raise ValueError(packet[0]['error'])
             prepared=packet[0]['prepared']
         else:prepared=load_prepared(args.prepared)
+        if args.model == 'ISLA':
+            summary_path = args.isla_boundary_root / 'summary.json'
+            if summary_path.is_file():
+                boundary_summary = json.loads(summary_path.read_text())
+                if boundary_summary.get('cache_identity') != prepared['identity']:
+                    raise ValueError('ISLA boundary cache belongs to a different prepared CR15 split')
+                for paths in prepared['paths'].values():
+                    for path in paths:
+                        surface = args.isla_boundary_root / Path(path).name
+                        if not surface.is_file():
+                            raise FileNotFoundError(surface)
         excluded=['prepared','output','device','backend','resume','epoch_budget','max_updates','stop_file']
         config={k:(str(v.resolve()) if isinstance(v,Path) else v) for k,v in vars(args).items() if k not in excluded}
         if not (args.stability_logging or args.adaptive_grad_skip or args.update_clip):

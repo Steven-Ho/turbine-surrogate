@@ -188,3 +188,15 @@ testing physically distinct boundary inputs.
 The launcher prints both Slurm IDs and the run directory. Find the IDs in
 `jobs.tsv`, geometry counts in `boundaries/summary.json`, Slurm output in
 `logs/cr15_isla_train_<job-id>.out`, and scores in `ISLA/report_velocity.json`.
+
+Reuse the boundary cache from a completed preparation job for optimizer and
+model comparisons. Point `CR15_ISLA_BOUNDARY_ROOT` at the existing
+`boundaries` directory inside that run. The launcher submits only the GPU job
+and creates a fresh training directory. Training checks the prepared split
+identity and the presence of each case file. Rebuild the cache if the native
+geometry, boundary labels, or decimation settings change.
+
+```bash
+CR15_ISLA_BOUNDARY_ROOT=runs/EXISTING_RUN/boundaries \
+  bash scripts/submit_cr15_isla_train.sh --learning-rate 0.001 --beta2 0.95
+```
