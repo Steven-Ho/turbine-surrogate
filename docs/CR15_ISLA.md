@@ -91,14 +91,16 @@ both IDs in `jobs.tsv` and both stages record `status.json`.
 ## Single-card capacity on a native CR15 case
 
 ```bash
-bash scripts/submit_cr15_isla_capacity.sh /path/to/CR15S_0001.cgns
+bash scripts/submit_cr15_isla_capacity.sh "$HOME/Dataset/CR15_stator_400_MAP_results"
 ```
 
 A CPU job extracts the closed exterior of the native fluid volume and produces
 a coarsened, topology-preserving surface alongside the full surface. The
 dependent GPU job uses one Metax card and benchmarks 16, 64 and 256 nested
 native fluid cell-centre queries on both surfaces with the portable FP32 model.
-Pass `--queries` or `--surfaces` after the CGNS path to change the tested sizes.
+The directory form selects `CR15S/mesh/CR15S_0001/inmeshcfd.xyz`. A native MAP or
+CGNS file can also be passed directly. Pass `--queries` or `--surfaces` to
+change the tested sizes.
 
 Each case is timed from fresh weights for one forward and one backward/SGD
 step. The probe treats the exterior as one boundary and uses squared output

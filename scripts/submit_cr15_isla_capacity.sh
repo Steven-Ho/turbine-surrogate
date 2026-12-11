@@ -3,16 +3,16 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 dry_run=0
 if [[ "${1:-}" == --dry-run ]]; then dry_run=1; shift; fi
-if (($# < 1)); then
-  echo 'Usage: bash scripts/submit_cr15_isla_capacity.sh [--dry-run] /path/to/CR15_case.cgns [probe options]' >&2
-  exit 2
+mesh="${CR15_DATA_ROOT:-$HOME/Dataset/CR15_stator_400_MAP_results}"
+if [[ -n "${1:-}" && "$1" != -* ]]; then mesh="$1"; shift; fi
+if [[ "$mesh" != *.xyz && "$mesh" != *.cgns ]]; then
+  mesh="${mesh%/}/CR15S/mesh/CR15S_0001/inmeshcfd.xyz"
 fi
-mesh="$1"; shift
 root="$PWD/runs/cr15_isla_capacity_$(date +%Y%m%d_%H%M%S)_$$"
 script=scripts/slurm_cr15_isla_capacity.sh
 prep=(sbatch --parsable --job-name=cr15_isla_capacity_prepare
       --output=logs/cr15_isla_capacity_prepare_%j.out --error=logs/cr15_isla_capacity_prepare_%j.err
-      "$script" prepare --cgns "$mesh" --output "$root/mesh")
+      "$script" prepare --mesh "$mesh" --output "$root/mesh")
 if ((dry_run)); then
   prepare_job='<prepare-job-id>'
 else
