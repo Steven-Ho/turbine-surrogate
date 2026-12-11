@@ -80,8 +80,9 @@ bash scripts/submit_cr15_isla_parity.sh
 The first job requests only CPU resources and generates the official exact-read
 reference. Set `ISLA_CPU_PYTHON` to a prepared official CPU interpreter, or
 `ISLA_CPU_BOOTSTRAP` to a Python 3.11+ executable if `python3.11` is not on the
-job PATH. Without a prepared interpreter the CPU job installs its own isolated
-environment and needs access to the package indexes.
+job PATH. If neither is set and `python3.11` is missing, the CPU job provisions
+Python 3.11 with uv. This needs access to the Python distribution download host
+and the package indexes. A prepared interpreter avoids these downloads.
 
 The second job uses one Metax GPU, depends on successful completion of the CPU
 job, and compares against its `reference-exact/probe.pt`. The run root records
