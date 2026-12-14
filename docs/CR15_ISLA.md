@@ -306,3 +306,14 @@ kept. This is a portable two-level approximation with an opening criterion
 of radius / distance, not the upstream multilevel fused implementation.
 The BF16 arm uses eager execution. Both variants require a cluster benchmark
 to establish their runtime and accuracy.
+
+To run the 400-epoch matched/base64 comparison with the same tree approximation
+as the short comparison, reuse the completed named NPZ cache:
+
+```bash
+bash scripts/submit_cr15_isla_named_pair.sh --tree --reuse-boundaries \
+  runs/EXISTING_NAMED_RUN/boundaries
+```
+
+This submits only the two GPU jobs, both in FP32 with theta 1. Both start
+from fresh weights, and validation and test also use theta 1.
