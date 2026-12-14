@@ -229,3 +229,33 @@ Use `--dry-run` before the boundary path to inspect both submissions. Set
 `CR15_MATCH_TRAIN_QUERIES` and `CR15_MATCH_EVAL_QUERIES` to change the shared
 budgets. The run root contains `jobs.tsv` and two model output directories
 under `isla/` and `geo/`. Each contains MSE- and velocity-selected reports.
+
+### Full-resolution named-boundary comparison
+
+Export the seven native boundary patches in metres for each prepared case,
+using `<case>/<patch>.vtp` and the stems `inlet`, `outlet`, `blade`, `hub`,
+`shroud`, `periodic_a`, and `periodic_b`. The patches must together form the
+closed fluid exterior, with matching shared vertex coordinates and consistent
+winding. The packer validates closure and orients the combined surface into
+the fluid without decimating it. Patch names encode boundary categories.
+Operating conditions remain the six existing case-level scalars. The portable
+model does not explicitly encode periodic face pairing.
+
+```bash
+bash scripts/submit_cr15_isla_named_pair.sh /path/to/native_vtp_exports
+```
+
+Two independent GPU jobs start once the shared CPU preparation job succeeds.
+Each uses two exclusive eight-GPU nodes. The first keeps the previous
+parameter-matched architecture (width 104, three layers, 32 slices) and the
+second uses width 128, four layers, 64 slices. Both preserve the previous run's
+2,048 training points and 4,096 evaluation points per case, seed, Adam
+configuration, and 400-epoch target. The named boundary embedding contributes
+additional parameters to both models.
+
+`CR15_ISLA_NAMED_TIME` sets the GPU job time limit, which defaults to 24 hours.
+The portable backend performs an exact boundary read. The full surface may
+increase training time substantially, and the time to finish 400 epochs on
+the native meshes has not been measured. `jobs.tsv` records both training IDs
+and the boundary preparation ID. A dry run is available with `--dry-run`
+before the path.

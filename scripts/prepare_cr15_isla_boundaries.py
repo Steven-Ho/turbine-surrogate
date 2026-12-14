@@ -6,7 +6,9 @@ import tempfile
 
 import numpy as np
 import vtk
-from vtk.util.numpy_support import vtk_to_numpy
+from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
+
+from prepare_cr15_isla_capacity import check_surface
 
 from tfai.benchmarks.cr15 import load_prepared
 from tfai.benchmarks.cr15_isla import read_boundary
@@ -39,6 +41,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--patches", nargs="+", required=True)
     parser.add_argument("--flip", action="store_true", help="reverse all faces if the exports point out of the fluid")
+    parser.add_argument("--closed", action="store_true", help="Validate a closed exterior and orient it into the fluid")
+    parser.add_argument("--boundary-tokens", type=int, help="Maximum total triangles per case")
     args = parser.parse_args()
     if (any(Path(name).name != name or name in (".", "..", "") for name in args.patches)
             or len(set(args.patches)) != len(args.patches)):
@@ -47,6 +51,7 @@ def main():
         parser.error("output already exists")
     prepared = load_prepared(args.prepared)
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    counts = {}
     with tempfile.TemporaryDirectory(dir=args.output.parent, prefix=".isla-") as temporary:
         stage = Path(temporary) / "boundaries"
         stage.mkdir()
@@ -61,12 +66,34 @@ def main():
                     triangles.append(cells + offset)
                     labels.append(np.full(len(cells), index, dtype=np.int32))
                     offset += len(xyz)
+                xyz = np.concatenate(points)
+                faces = np.concatenate(triangles)
+                if args.boundary_tokens is not None and len(faces) > args.boundary_tokens:
+                    raise ValueError(f"{sample.stem}: {len(faces)} triangles exceed the configured token budget")
+                if args.closed:
+                    xyz, inverse = np.unique(xyz, axis=0, return_inverse=True)
+                    faces = inverse.reshape(-1)[faces].astype(np.int64, copy=False)
+                    vertices = vtk.vtkPoints()
+                    vertices.SetData(numpy_to_vtk(xyz, deep=True))
+                    cells = vtk.vtkCellArray()
+                    offsets = np.arange(0, faces.size + 1, 3, dtype=np.int64)
+                    cells.SetData(numpy_to_vtkIdTypeArray(offsets, deep=True),
+                                  numpy_to_vtkIdTypeArray(faces.ravel(), deep=True))
+                    mesh = vtk.vtkPolyData()
+                    mesh.SetPoints(vertices)
+                    mesh.SetPolys(cells)
+                    try:
+                        xyz, faces, _ = check_surface(mesh)
+                    except ValueError as error:
+                        raise ValueError(f"{sample.stem}: {error}") from error
                 file = stage / sample.name
-                np.savez_compressed(file, points=np.concatenate(points), triangles=np.concatenate(triangles),
-                                    patch_ids=np.concatenate(labels))
+                np.savez_compressed(file, points=xyz, triangles=faces, patch_ids=np.concatenate(labels))
                 read_boundary(file, args.patches)
-                print(sample.stem, sum(map(len, triangles)), "boundary triangles", flush=True)
+                counts[sample.stem] = len(faces)
+                print(sample.stem, len(faces), "boundary triangles", flush=True)
         (stage / "patches.json").write_text(json.dumps(args.patches, indent=2) + "\n")
+        summary = dict(cache_identity=prepared["identity"], counts=counts, closed=args.closed)
+        (stage / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         stage.rename(args.output)
 
 

@@ -55,7 +55,7 @@ def main():
     p.add_argument('--isla-train-queries', type=int, default=2048, help='Per-case training queries; 0 uses the full case')
     p.add_argument('--ablation', choices=('full', 'no-neighbors', 'no-gale', 'nodewise'), default='full')
     p.add_argument('--neighbor-policy', choices=('nearest', 'stratified', 'warp-cpu'), default='nearest')
-    p.add_argument('--scale',choices=['small','base','large','matched'],default='base')
+    p.add_argument('--scale',choices=['small','base','large','matched','base64'],default='base')
     p.add_argument('--amp',choices=['off','bf16'],default='bf16')
     p.add_argument('--epochs',type=int,default=400)
     p.add_argument('--epoch-budget',type=int,default=0)
@@ -84,8 +84,8 @@ def main():
     if args.lr_patience<0 or args.lr_cooldown<0 or not 0<args.lr_factor<1 or args.lr_threshold<0:p.error('Invalid LR scheduler settings')
     if args.grid<32 or args.grid%16:p.error('UNet grid must be >=32 and divisible by 16')
     if min(args.pod_rank,args.geometry_bins,args.graph_owner_nodes,args.graph_edge_chunk)<1:p.error('Model sizes must be positive')
-    if args.scale == 'matched' and args.model != 'ISLA':
-        p.error('The matched scale is specific to ISLA')
+    if args.scale in ('matched', 'base64') and args.model != 'ISLA':
+        p.error('The matched and base64 scales are specific to ISLA')
     if min(args.geo_train_queries, args.geo_eval_queries) < 0 or (
         args.model != 'GeoTransolver' and (args.geo_train_queries or args.geo_eval_queries)
     ):
