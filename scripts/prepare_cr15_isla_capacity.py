@@ -63,7 +63,7 @@ def read_cgns_volume(path):
     return domains[0]
 
 
-def boundary_surfaces(volume, is_map, coarse_fraction):
+def full_boundary_surface(volume, is_map):
     exterior = vtk.vtkDataSetSurfaceFilter()
     exterior.SetInputData(volume)
     triangulate = vtk.vtkTriangleFilter()
@@ -79,6 +79,11 @@ def boundary_surfaces(volume, is_map, coarse_fraction):
         normals.NonManifoldTraversalOff()
         normals.Update()
         full_surface = normals.GetOutput()
+    return full_surface
+
+
+def boundary_surfaces(volume, is_map, coarse_fraction):
+    full_surface = full_boundary_surface(volume, is_map)
     decimate = vtk.vtkDecimatePro()
     decimate.SetInputData(full_surface)
     decimate.SetTargetReduction(1 - coarse_fraction)

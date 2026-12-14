@@ -17,4 +17,8 @@ if [[ "${1:-}" == --named ]]; then
     shift
     boundary_script=scripts/prepare_cr15_isla_boundaries.py
 fi
+if [[ "${1:-}" == --export-map-named ]]; then
+    shift
+    boundary_script=scripts/export_cr15_map_named_boundaries.py
+fi
 srun --ntasks=1 --kill-on-bad-exit=1 python "$boundary_script" "$@"

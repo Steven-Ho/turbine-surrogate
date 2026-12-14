@@ -232,6 +232,26 @@ under `isla/` and `geo/`. Each contains MSE- and velocity-selected reports.
 
 ### Full-resolution named-boundary comparison
 
+For the CR15 MAP release, submit an offline CPU export from the project root.
+
+```bash
+mkdir -p logs
+sbatch --job-name=cr15_export_named \
+  --output=logs/cr15_export_named_%j.out --error=logs/cr15_export_named_%j.err \
+  scripts/slurm_cr15_isla_map_boundaries.sh --export-map-named \
+  --raw "$HOME/Dataset/CR15_stator_400_MAP_results" \
+  --prepared runs/cr15_prepared_v1 \
+  --output "$HOME/Dataset/CR15_named_boundaries"
+```
+
+The exporter uses the logical MAP block ends and endwalls, checks reciprocal
+periodic vertex matches using `blade.geomTurbo`, and assigns the remaining
+exterior triangles to the blade. It stops on missing files or invalid
+classification and publishes the export directory after all cases pass.
+`summary.json` records per-patch counts, enclosed volumes, and periodic match
+errors. These are inferred labels from the native geometry and block layout.
+The classification was checked on six local CR15S and CR15W samples.
+
 Export the seven native boundary patches in metres for each prepared case,
 using `<case>/<patch>.vtp` and the stems `inlet`, `outlet`, `blade`, `hub`,
 `shroud`, `periodic_a`, and `periodic_b`. The patches must together form the
