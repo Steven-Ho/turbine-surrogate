@@ -80,6 +80,7 @@ class CR15ISLA(nn.Module):
             interior=True, hidden=hidden, n_layers=layers, n_slices=slices,
             n_boundary_tokens=config["isla_boundary_tokens"],
             query_chunk_pairs=config["isla_chunk_pairs"],
+            **({"tree_read_theta": config["isla_tree_theta"]} if config.get("isla_tree_theta") else {}),
         )
         self._read_boundary = lru_cache(maxsize=2)(read_boundary)
 

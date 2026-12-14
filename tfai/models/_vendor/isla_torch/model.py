@@ -1,10 +1,13 @@
-"""Pure PyTorch port of the ISLA v2.3.0 exact-read volume model for CR15.
+"""PyTorch port of the ISLA v2.3.0 volume model for CR15.
 
 Preserves upstream parameter names for three-dimensional triangular boundaries,
 scalar condition inputs, and velocity, pressure and temperature outputs.
 """
 from dataclasses import dataclass
 from types import SimpleNamespace
+
+import numpy as np
+from scipy.spatial import cKDTree
 
 import torch
 from torch import nn
@@ -45,10 +48,12 @@ class KernelBasis(nn.Module):
             radius = distance.clamp_min(EPS)
             direction = delta / radius[..., None]
             log_radius = radius.log()
+            normal_dot = (query_normal @ boundary_normal.T if boundary_normal.ndim == 2
+                          else (query_normal[:, None] * boundary_normal).sum(-1))
             invariants = torch.stack((
                 distance, log_radius, log_radius - wall.clamp_min(EPS).log()[:, None],
                 (direction * boundary_normal).sum(-1), (direction * query_normal[:, None]).sum(-1),
-                query_normal @ boundary_normal.T,
+                normal_dot,
             ), dim=-1)
         return self.net(invariants)
 
@@ -69,23 +74,74 @@ class BoundaryRead(nn.Module):
         h = self.norm_b(h)
         return self.key(h).reshape(-1, HEADS, KEY_WIDTH), self.value(h).reshape(-1, HEADS, VALUE_WIDTH // HEADS)
 
-    def forward(self, h, source, basis, log_measure):
+    def forward(self, h, source, basis, log_measure, ids=None):
         query = self.query(self.norm_q(h)).reshape(-1, HEADS, KEY_WIDTH)
         key, value = source
         pair_logits = self.kernel(basis).float()
         with torch.autocast(h.device.type, enabled=False):
-            logits = pair_logits + .5 * torch.einsum("qhd,bhd->qbh", query.float(), key.float())
-            weights = torch.softmax(logits + log_measure[None, :, None], dim=1)
-            state = torch.einsum("qbh,bhd->qhd", weights, value.float()).reshape(-1, VALUE_WIDTH)
+            if ids is None:
+                logits = pair_logits + .5 * torch.einsum("qhd,bhd->qbh", query.float(), key.float())
+                weights = torch.softmax(logits + log_measure[None, :, None], dim=1)
+                state = torch.einsum("qbh,bhd->qhd", weights, value.float())
+            else:
+                logits = pair_logits + .5 * torch.einsum("qhd,qbhd->qbh", query.float(), key[ids].float())
+                measure = log_measure[ids].masked_fill(ids < 0, -torch.inf)
+                weights = torch.softmax(logits + measure[..., None], dim=1)
+                state = torch.einsum("qbh,qbhd->qhd", weights, value[ids].float())
+            state = state.reshape(-1, VALUE_WIDTH)
         return self.out(state.to(h.dtype))
+
+
+def cluster_read(centres, normals, log_weights, sources, queries, theta, counts):
+    """Two-level spatial tree. Open nearby leaves and pool distant leaves."""
+    xyz = centres.detach().cpu().numpy()
+    leaves = []
+    offset = 0
+    for count in counts:
+        tree = cKDTree(xyz[offset:offset + count], leafsize=32)
+        pending = [tree.tree]
+        while pending:
+            node = pending.pop()
+            if node.split_dim == -1:
+                leaves.append(node.indices + offset)
+            else:
+                pending.extend((node.lesser, node.greater))
+        offset += count
+    members = np.concatenate(leaves)
+    sizes = np.array([len(leaf) for leaf in leaves])
+    starts = np.r_[0, sizes.cumsum()]
+    owners = torch.as_tensor(np.repeat(np.arange(len(leaves)), sizes), device=centres.device)
+    ids = torch.as_tensor(members, device=centres.device)
+    weights = log_weights[ids].exp()
+    mass = weights.new_zeros(len(leaves)).index_add(0, owners, weights)
+
+    def pool(value):
+        weight = weights.reshape((-1,) + (1,) * (value.ndim - 1))
+        total = value.new_zeros((len(leaves), *value.shape[1:]), dtype=torch.float32)
+        shape = (-1,) + (1,) * (value.ndim - 1)
+        return total.index_add(0, owners, value[ids].float() * weight) / mass.reshape(shape)
+
+    locations = pool(centres)
+    directions = torch.nn.functional.normalize(pool(normals), dim=-1)
+    detached = locations.detach().cpu().numpy()
+    radii = np.maximum.reduceat(np.linalg.norm(xyz[members] - detached[owners.cpu().numpy()], axis=1), starts[:-1])
+    lookup = []
+    for query in queries.detach().cpu().numpy():
+        near = radii >= theta * np.linalg.norm(detached - query, axis=1)
+        opened = [members[starts[j]:starts[j + 1]] for j in np.flatnonzero(near)]
+        lookup.append(np.concatenate([np.flatnonzero(~near) + len(xyz), *opened]))
+    pooled = [(torch.cat((key.float(), pool(key))), torch.cat((value.float(), pool(value))))
+              for key, value in sources]
+    return (torch.cat((centres, locations)), torch.cat((normals, directions)),
+            torch.cat((log_weights, mass.log())), pooled, lookup)
 
 
 class ISLA(nn.Module):
     def __init__(self, *, output_schema, boundary_schemas, global_schema, interior, hidden,
                  n_layers, n_slices, n_boundary_tokens, query_chunk_pairs, tree_read_theta=0):
         super().__init__()
-        if not interior or tree_read_theta != 0:
-            raise ValueError("Portable ISLA v1 supports only interior queries with exact boundary reads (theta=0)")
+        if not interior or tree_read_theta < 0:
+            raise ValueError("Portable ISLA requires interior queries and theta >= 0")
         if output_schema != {"velocity": {"rank": 1}, "pressure": {"rank": 0}, "temperature": {"rank": 0}}:
             raise ValueError("Portable ISLA v1 requires velocity, pressure and temperature outputs")
         if any(boundary_schemas.values()) or any(spec != {"rank": 0} for spec in global_schema.values()):
@@ -97,6 +153,7 @@ class ISLA(nn.Module):
             raise ValueError("Boundary names, token capacity and pair budget are required")
         self.n_boundary_tokens = n_boundary_tokens
         self.query_chunk_pairs = query_chunk_pairs
+        self.tree_read_theta = tree_read_theta
         self.boundary_conditions = nn.ModuleDict({
             name: BoundaryCondition(len(self.global_names), hidden) for name in self.boundary_names
         })
@@ -113,7 +170,7 @@ class ISLA(nn.Module):
             self.condition_log_shares = nn.Module()
             self.condition_log_shares.beta = nn.Parameter(torch.zeros(len(self.boundary_names)))
 
-    def _read_queries(self, points, triangles, gauge, conditions, r, normals, log_weights, slices, sources, frame):
+    def _read_queries(self, points, triangles, gauge, conditions, r, normals, log_weights, slices, sources, frame, ids=None):
         with torch.autocast(points.device.type, enabled=False):
             distance, normal = boundary_geometry(points, triangles, self.query_chunk_pairs)
             signed = (distance / gauge)[:, None]
@@ -121,10 +178,12 @@ class ISLA(nn.Module):
         seed = torch.cat([conditions.expand(len(points), -1), signed, torch.asinh(signed / 1e-6)], dim=-1)
         h = self.embed(self.qt.seed(seed))[None]
         directions = query.new_empty((1, len(points), 0, 3))
+        if ids is not None:
+            r, normals = r[ids], normals[ids]
         basis = self.kernel_basis(query, normal, signed[:, 0].abs(), r, normals)
         for block, read, state, source in zip(self.blocks, self.kernel_reads, slices, sources):
             h = block.read(h, state, query[None], normal[None], directions, EPS)
-            h = h + read(h[0], source, basis, log_weights)[None]
+            h = h + read(h[0], source, basis, log_weights, ids)[None]
         prototypes, anchors = frame
         assignment = torch.softmax(self.frame_assign.logits(h, prototypes), dim=-1)
         radial = query - (assignment[0] @ anchors[0]).to(query.dtype)
@@ -178,9 +237,22 @@ class ISLA(nn.Module):
         assignment = _softmax_over_points(self.frame_assign.logits(h, prototypes) + weights)
         frame = (prototypes, assignment.transpose(1, 2) @ r[None])
         chunks = []
-        group_size = max(1, self.query_chunk_pairs // len(r))
-        for points in prediction_points.split(group_size):
-            args = (points, triangles, gauge, conditions, r, normals, log_weights, slices, sources, frame)
+        lookup = None
+        full_source_count = len(r)
+        if self.tree_read_theta:
+            r, normals, log_weights, sources, lookup = cluster_read(
+                r, normals, log_weights, sources, prediction_points / gauge, self.tree_read_theta, counts)
+        source_count = max(map(len, lookup)) if lookup is not None else full_source_count
+        group_size = max(1, self.query_chunk_pairs // source_count)
+        for start, points in enumerate(prediction_points.split(group_size)):
+            ids = None
+            if lookup is not None:
+                rows = lookup[start * group_size:start * group_size + len(points)]
+                padded = np.full((len(rows), max(map(len, rows))), -1, dtype=np.int64)
+                for i, row in enumerate(rows):
+                    padded[i, :len(row)] = row
+                ids = torch.as_tensor(padded, device=points.device)
+            args = (points, triangles, gauge, conditions, r, normals, log_weights, slices, sources, frame, ids)
             if torch.is_grad_enabled():
                 chunks.append(checkpoint(self._read_queries, *args, use_reentrant=False))
             else:

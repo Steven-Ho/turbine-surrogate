@@ -48,6 +48,8 @@ def main():
     p.add_argument('--isla-backend', choices=('official', 'portable'), default='official')
     p.add_argument('--isla-boundary-root', type=Path, help='Named, oriented boundary meshes for CR15 ISLA')
     p.add_argument('--isla-boundary-tokens', type=int, default=8192)
+    p.add_argument('--isla-tree-theta', type=float, default=0.,
+                   help='Two-level spatial boundary approximation on the portable ISLA backend')
     p.add_argument('--isla-chunk-pairs', type=int, default=1048576)
     p.add_argument('--geo-train-queries', type=int, default=0, help='Supervised nodes per case; full geometry remains the input')
     p.add_argument('--geo-eval-queries', type=int, default=0, help='Fixed evaluation nodes per case; full geometry remains the input')
@@ -90,6 +92,9 @@ def main():
         args.model != 'GeoTransolver' and (args.geo_train_queries or args.geo_eval_queries)
     ):
         p.error('GeoTransolver query caps require --model GeoTransolver and nonnegative counts')
+    if (not math.isfinite(args.isla_tree_theta) or args.isla_tree_theta < 0 or
+            args.isla_tree_theta and (args.model != 'ISLA' or args.isla_backend != 'portable')):
+        p.error('Positive tree theta requires the portable ISLA model')
     if args.model == 'ISLA':
         if not args.isla_boundary_root or min(args.isla_boundary_tokens, args.isla_chunk_pairs) < 1 or min(args.isla_train_queries, args.isla_eval_queries) < 0:
             p.error('ISLA requires --isla-boundary-root and valid query/boundary budgets')
@@ -148,6 +153,7 @@ def main():
         for key in ('geo_train_queries', 'geo_eval_queries'):
             if not config[key]:
                 config.pop(key)
+        if not args.isla_tree_theta:config.pop('isla_tree_theta')
         if not args.isla_eval_queries:config.pop('isla_eval_queries', None)
         if args.isla_backend == 'official':config.pop('isla_backend', None)
         if args.model != 'ISLA':

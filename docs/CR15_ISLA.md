@@ -279,3 +279,30 @@ increase training time substantially, and the time to finish 400 epochs on
 the native meshes has not been measured. `jobs.tsv` records both training IDs
 and the boundary preparation ID. A dry run is available with `--dry-run`
 before the path.
+
+### Short BF16 and boundary-tree comparisons
+
+Use the existing full-resolution named NPZ cache from the stopped or
+completed named-boundary pair. The launcher submits three independent GPU
+jobs with the matched architecture and fresh weights.
+
+```bash
+bash scripts/submit_cr15_isla_optimizations.sh runs/EXISTING_NAMED_RUN/boundaries
+```
+
+The runs share seed 42, LR 0.001, Adam beta2 0.95, batch 16, a budget of
+8 epochs (104 updates), and 2,048 supervised / 4,096 evaluation nodes per
+case. The groups are exact FP32, exact BF16 autocast, and tree FP32.
+Each requests two exclusive eight-GPU nodes. Set `CR15_ISLA_OPT_EPOCHS`
+for another short budget. Use `--dry-run` before the cache path to inspect
+the submissions. See `jobs.tsv` under the new run root and compare
+`rank0_seconds`, peak allocated memory and validation metrics at equal steps.
+
+The experimental tree uses one level of spatial clusters per patch from
+a per-case KD-tree. It retains individual triangles in nearby clusters
+and pools distant clusters using their area-adjusted weights. Full-boundary
+distance and direction calculations and boundary-side slice encoding are
+kept. This is a portable two-level approximation with an opening criterion
+of radius / distance, not the upstream multilevel fused implementation.
+The BF16 arm uses eager execution. Both variants require a cluster benchmark
+to establish their runtime and accuracy.

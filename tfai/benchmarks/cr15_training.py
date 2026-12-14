@@ -152,7 +152,7 @@ def _train(prepared,config,folder,device,resume,epoch_budget,max_updates,stop_fi
     if saved:
         if saved.get('schema')!='cr15-training-v1' or saved['cache_identity']!=prepared['identity']:
             raise ValueError('Checkpoint/cache identity differs')
-        for key in ('isla_eval_queries', 'geo_train_queries', 'geo_eval_queries'):
+        for key in ('isla_eval_queries', 'geo_train_queries', 'geo_eval_queries', 'isla_tree_theta'):
             if config.get(key, 0) != saved['config'].get(key, 0):
                 raise ValueError('Resume configuration changed: ' + key)
         if cosine != (saved['config'].get('lr_schedule') == 'cosine'):
